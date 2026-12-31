@@ -28,7 +28,7 @@ namespace LiveCaptionsTranslator.models
 
         private string uiLanguage = "zh-CN";
         private string inputSource = "LiveCaptions";
-        private string geminiDirectModel = "gemini-3.6-flash";
+        private string geminiDirectModel = "gemini-helium";
         private double geminiChunkSeconds = 3.5;
         private bool geminiVocalBoost = true;
         private string captureRegion = "";

@@ -38,7 +38,7 @@ namespace LiveCaptionsTranslator
 
             SelectComboByTag(UiLanguageBox, Translator.Setting?.UiLanguage ?? "zh-CN");
             SelectComboByTag(InputSourceBox, Translator.Setting?.InputSource ?? "LiveCaptions");
-            GeminiModelBox.Text = Translator.Setting?.GeminiDirectModel ?? "gemini-3.6-flash";
+            GeminiModelBox.Text = Translator.Setting?.GeminiDirectModel ?? "gemini-helium";
 
             LoadAPISetting();
             UpdateModePanelsVisibility();

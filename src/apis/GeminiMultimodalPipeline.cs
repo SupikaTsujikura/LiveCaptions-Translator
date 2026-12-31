@@ -196,7 +196,7 @@ namespace LiveCaptionsTranslator.apis
                     long seq = Interlocked.Increment(ref seqCounter);
                     bool vocalBoost = setting.GeminiVocalBoost;
                     string model = string.IsNullOrWhiteSpace(setting.GeminiDirectModel)
-                        ? "gemini-3.6-flash"
+                        ? "gemini-helium"
                         : setting.GeminiDirectModel.Trim();
                     string targetLang = setting.TargetLanguage;
 
