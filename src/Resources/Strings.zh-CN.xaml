@@ -85,7 +85,16 @@
     <sys:String x:Key="Ovl_StrokeInc">加粗描边</sys:String>
     <sys:String x:Key="Ovl_StrokeDec">减小描边</sys:String>
     <sys:String x:Key="Ovl_FontBold">文字加粗</sys:String>
-    <sys:String x:Key="Ovl_FontColor">切换文字颜色</sys:String>
+    <sys:String x:Key="Ovl_FontColor">切换纯色文字</sys:String>
+    <sys:String x:Key="Ovl_GradientTheme">一键切换渐变主题</sys:String>
+    <sys:String x:Key="Ovl_FontFamily">一键切换字幕字体</sys:String>
+    <sys:String x:Key="Set_OverlayFont">悬浮窗字体</sys:String>
+    <sys:String x:Key="Set_OverlayTheme">文字配色 / 渐变</sys:String>
+    <sys:String x:Key="Set_OverlayEffect">文字特效</sys:String>
+    <sys:String x:Key="Set_Effect_Shadow">柔和投影（推荐）</sys:String>
+    <sys:String x:Key="Set_Effect_Glow">霓虹外发光</sys:String>
+    <sys:String x:Key="Set_Effect_None">无特效</sys:String>
+    <sys:String x:Key="Set_CustomGrad">自定义渐变起止色</sys:String>
     <sys:String x:Key="Ovl_OpacInc">提高背景不透明度</sys:String>
     <sys:String x:Key="Ovl_OpacDec">降低背景不透明度</sys:String>
     <sys:String x:Key="Ovl_BgColor">切换背景颜色</sys:String>

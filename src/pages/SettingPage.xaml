@@ -197,6 +197,77 @@
                 </WrapPanel>
             </Border>
 
+            <!-- Row 2.5: Overlay Font, Gradient Theme, Text Glow/Shadow -->
+            <Border
+                Margin="10,0,10,10"
+                Padding="10,8,10,8"
+                Background="{ui:ThemeResource ControlFillColorDefaultBrush}"
+                BorderBrush="{ui:ThemeResource ControlStrokeColorDefaultBrush}"
+                BorderThickness="1"
+                CornerRadius="6">
+                <WrapPanel Orientation="Horizontal">
+                    <StackPanel Margin="5,0,12,4" Orientation="Vertical">
+                        <TextBlock Margin="2.5,0,0,5" Text="{DynamicResource Set_OverlayFont}" />
+                        <ComboBox
+                            x:Name="OverlayFontBox"
+                            Width="185"
+                            Height="30"
+                            Padding="10,4,10,7"
+                            FontSize="13"
+                            IsEditable="True"
+                            LostFocus="OverlayFontBox_LostFocus"
+                            SelectionChanged="OverlayFontBox_SelectionChanged" />
+                    </StackPanel>
+
+                    <StackPanel Margin="5,0,12,4" Orientation="Vertical">
+                        <TextBlock Margin="2.5,0,0,5" Text="{DynamicResource Set_OverlayTheme}" />
+                        <ComboBox
+                            x:Name="OverlayThemeBox"
+                            Width="180"
+                            Height="30"
+                            Padding="10,4,10,7"
+                            FontSize="13"
+                            SelectionChanged="OverlayThemeBox_SelectionChanged" />
+                    </StackPanel>
+
+                    <StackPanel Margin="5,0,12,4" Orientation="Vertical">
+                        <TextBlock Margin="2.5,0,0,5" Text="{DynamicResource Set_OverlayEffect}" />
+                        <ComboBox
+                            x:Name="OverlayEffectBox"
+                            Width="135"
+                            Height="30"
+                            Padding="10,4,10,7"
+                            FontSize="13"
+                            SelectionChanged="OverlayEffectBox_SelectionChanged">
+                            <ComboBoxItem Content="{DynamicResource Set_Effect_Shadow}" Tag="Shadow" />
+                            <ComboBoxItem Content="{DynamicResource Set_Effect_Glow}" Tag="Glow" />
+                            <ComboBoxItem Content="{DynamicResource Set_Effect_None}" Tag="None" />
+                        </ComboBox>
+                    </StackPanel>
+
+                    <StackPanel x:Name="CustomGradientPanel" Margin="5,0,5,4" Orientation="Vertical" Visibility="Collapsed">
+                        <TextBlock Margin="2.5,0,0,5" Text="{DynamicResource Set_CustomGrad}" />
+                        <StackPanel Orientation="Horizontal">
+                            <ui:TextBox
+                                Width="92"
+                                Height="30"
+                                Padding="8,4,8,4"
+                                FontFamily="Consolas"
+                                FontSize="12.5"
+                                Text="{Binding OverlayWindow.CustomGradientStart, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                            <TextBlock Margin="6,0,6,0" VerticalAlignment="Center" Text="→" />
+                            <ui:TextBox
+                                Width="92"
+                                Height="30"
+                                Padding="8,4,8,4"
+                                FontFamily="Consolas"
+                                FontSize="12.5"
+                                Text="{Binding OverlayWindow.CustomGradientEnd, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                        </StackPanel>
+                    </StackPanel>
+                </WrapPanel>
+            </Border>
+
             <!-- Row 3: LiveCaptions & Common Translation Controls -->
             <WrapPanel Orientation="Horizontal">
                 <StackPanel x:Name="LiveCaptionsControlPanel" Margin="10,0,10,8" Orientation="Vertical">

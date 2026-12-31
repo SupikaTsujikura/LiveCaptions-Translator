@@ -76,6 +76,12 @@ namespace LiveCaptionsTranslator.models
         private FontBold fontBold = FontBold.None;
         private double fontStroke = 0.0;
 
+        private string fontFamily = "Noto Sans SC";
+        private string textTheme = "KouhakuGold";
+        private string textEffect = "Shadow";
+        private string customGradientStart = "#FF9CE3";
+        private string customGradientEnd = "#72F6FF";
+
         private Color backgroundColor = Color.Black;
         private int opacity = 150;
 
@@ -113,6 +119,51 @@ namespace LiveCaptionsTranslator.models
             {
                 fontStroke = value;
                 OnPropertyChanged("FontStroke");
+            }
+        }
+        public string FontFamily
+        {
+            get => fontFamily;
+            set
+            {
+                fontFamily = value;
+                OnPropertyChanged("FontFamily");
+            }
+        }
+        public string TextTheme
+        {
+            get => textTheme;
+            set
+            {
+                textTheme = value;
+                OnPropertyChanged("TextTheme");
+            }
+        }
+        public string TextEffect
+        {
+            get => textEffect;
+            set
+            {
+                textEffect = value;
+                OnPropertyChanged("TextEffect");
+            }
+        }
+        public string CustomGradientStart
+        {
+            get => customGradientStart;
+            set
+            {
+                customGradientStart = value;
+                OnPropertyChanged("CustomGradientStart");
+            }
+        }
+        public string CustomGradientEnd
+        {
+            get => customGradientEnd;
+            set
+            {
+                customGradientEnd = value;
+                OnPropertyChanged("CustomGradientEnd");
             }
         }
         public Color BackgroundColor

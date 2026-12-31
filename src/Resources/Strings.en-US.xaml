@@ -85,7 +85,16 @@
     <sys:String x:Key="Ovl_StrokeInc">Font Stroke Increase</sys:String>
     <sys:String x:Key="Ovl_StrokeDec">Font Stroke Decrease</sys:String>
     <sys:String x:Key="Ovl_FontBold">Font Bold</sys:String>
-    <sys:String x:Key="Ovl_FontColor">Font Color</sys:String>
+    <sys:String x:Key="Ovl_FontColor">Font Solid Color</sys:String>
+    <sys:String x:Key="Ovl_GradientTheme">Cycle Gradient Theme</sys:String>
+    <sys:String x:Key="Ovl_FontFamily">Cycle Subtitle Font</sys:String>
+    <sys:String x:Key="Set_OverlayFont">Subtitle Font</sys:String>
+    <sys:String x:Key="Set_OverlayTheme">Color / Gradient</sys:String>
+    <sys:String x:Key="Set_OverlayEffect">Text Effect</sys:String>
+    <sys:String x:Key="Set_Effect_Shadow">Soft Shadow</sys:String>
+    <sys:String x:Key="Set_Effect_Glow">Neon Glow</sys:String>
+    <sys:String x:Key="Set_Effect_None">None</sys:String>
+    <sys:String x:Key="Set_CustomGrad">Gradient Hex (Start / End)</sys:String>
     <sys:String x:Key="Ovl_OpacInc">Background Opacity Increase</sys:String>
     <sys:String x:Key="Ovl_OpacDec">Background Opacity Decrease</sys:String>
     <sys:String x:Key="Ovl_BgColor">Background Color</sys:String>

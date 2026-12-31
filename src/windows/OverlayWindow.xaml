@@ -173,6 +173,22 @@
                         Icon="{ui:SymbolIcon color16,
                                              Filled=False}"
                         ToolTip="{DynamicResource Ovl_FontColor}" />
+                    <ui:Button
+                        x:Name="GradientThemeCycle"
+                        Background="#FFAAAAAA"
+                        Click="GradientThemeCycle_Click"
+                        Cursor="Hand"
+                        Icon="{ui:SymbolIcon Sparkle20,
+                                             Filled=False}"
+                        ToolTip="{DynamicResource Ovl_GradientTheme}" />
+                    <ui:Button
+                        x:Name="FontFamilyCycle"
+                        Background="#FFAAAAAA"
+                        Click="FontFamilyCycle_Click"
+                        Cursor="Hand"
+                        Icon="{ui:SymbolIcon TextFont20,
+                                             Filled=False}"
+                        ToolTip="{DynamicResource Ovl_FontFamily}" />
 
                     <ui:Button
                         x:Name="OpacityIncrease"

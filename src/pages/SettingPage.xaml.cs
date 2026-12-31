@@ -23,7 +23,7 @@ namespace LiveCaptionsTranslator
 
             Loaded += (s, e) =>
             {
-                int targetHeight = Translator.Setting?.IsGeminiDirectMode == true ? 290 : 225;
+                int targetHeight = Translator.Setting?.IsEnhancedDirectMode == true ? 360 : 300;
                 (App.Current.MainWindow as MainWindow)?.AutoHeightAdjust(minHeight: targetHeight, maxHeight: targetHeight);
                 CheckForFirstUse();
                 RefreshRegionStatus();
@@ -37,13 +37,86 @@ namespace LiveCaptionsTranslator
                 TranslateAPIBox.SelectedIndex = 0;
 
             SelectComboByTag(UiLanguageBox, Translator.Setting?.UiLanguage ?? "zh-CN");
-            SelectComboByTag(InputSourceBox, Translator.Setting?.InputSource ?? "LiveCaptions");
-            GeminiModelBox.Text = Translator.Setting?.GeminiDirectModel ?? "gemini-helium";
+            SelectComboByTag(InputSourceBox, Translator.Setting?.InputSource ?? "OcrAudioAuto");
+            GeminiModelBox.Text = Translator.Setting?.GeminiDirectModel ?? "gemini-3.6-flash";
+
+            InitOverlayStyleControls();
 
             LoadAPISetting();
             UpdateModePanelsVisibility();
             RefreshRegionStatus();
             isInitializing = false;
+        }
+
+        private void InitOverlayStyleControls()
+        {
+            OverlayFontBox.ItemsSource = OverlayStyleHelper.GetOrderedSystemFonts();
+            OverlayFontBox.Text = Translator.Setting?.OverlayWindow.FontFamily ?? "Noto Sans SC";
+
+            PopulateOverlayThemeBox();
+            SelectComboByTag(OverlayEffectBox, Translator.Setting?.OverlayWindow.TextEffect ?? "Shadow");
+            UpdateCustomGradientVisibility();
+        }
+
+        private void PopulateOverlayThemeBox()
+        {
+            bool prevInit = isInitializing;
+            isInitializing = true;
+            try
+            {
+                bool isEn = string.Equals(Translator.Setting?.UiLanguage, "en-US", StringComparison.OrdinalIgnoreCase);
+                OverlayThemeBox.Items.Clear();
+                foreach (var p in OverlayStyleHelper.Presets)
+                {
+                    OverlayThemeBox.Items.Add(new ComboBoxItem
+                    {
+                        Content = isEn ? p.NameEn : p.NameZh,
+                        Tag = p.Id
+                    });
+                }
+                SelectComboByTag(OverlayThemeBox, Translator.Setting?.OverlayWindow.TextTheme ?? "KouhakuGold");
+            }
+            finally
+            {
+                isInitializing = prevInit;
+            }
+        }
+
+        private void UpdateCustomGradientVisibility()
+        {
+            bool isCustom = string.Equals(Translator.Setting?.OverlayWindow.TextTheme, "CustomGradient", StringComparison.OrdinalIgnoreCase);
+            CustomGradientPanel.Visibility = isCustom ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private void OverlayFontBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (isInitializing) return;
+            if (OverlayFontBox.SelectedItem is string f && !string.IsNullOrWhiteSpace(f))
+                Translator.Setting.OverlayWindow.FontFamily = f;
+        }
+
+        private void OverlayFontBox_LostFocus(object sender, RoutedEventArgs e)
+        {
+            if (isInitializing) return;
+            if (!string.IsNullOrWhiteSpace(OverlayFontBox.Text))
+                Translator.Setting.OverlayWindow.FontFamily = OverlayFontBox.Text.Trim();
+        }
+
+        private void OverlayThemeBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (isInitializing) return;
+            if (OverlayThemeBox.SelectedItem is ComboBoxItem cbi && cbi.Tag is string themeId)
+            {
+                Translator.Setting.OverlayWindow.TextTheme = themeId;
+                UpdateCustomGradientVisibility();
+            }
+        }
+
+        private void OverlayEffectBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (isInitializing) return;
+            if (OverlayEffectBox.SelectedItem is ComboBoxItem cbi && cbi.Tag is string effect)
+                Translator.Setting.OverlayWindow.TextEffect = effect;
         }
 
         private static void SelectComboByTag(ComboBox box, string tag)
@@ -69,6 +142,7 @@ namespace LiveCaptionsTranslator
             {
                 Translator.Setting.UiLanguage = lang;
                 LocalizationManager.ApplyLanguage(lang);
+                PopulateOverlayThemeBox();
                 RefreshRegionStatus();
                 UpdateLiveCaptionsButtonLabel();
             }
@@ -85,7 +159,7 @@ namespace LiveCaptionsTranslator
                 UpdateModePanelsVisibility();
                 RefreshRegionStatus();
 
-                int targetHeight = Translator.Setting.IsGeminiDirectMode ? 290 : 225;
+                int targetHeight = Translator.Setting.IsEnhancedDirectMode ? 360 : 300;
                 (App.Current.MainWindow as MainWindow)?.AutoHeightAdjust(minHeight: targetHeight, maxHeight: targetHeight);
             }
         }

@@ -10,6 +10,7 @@ using Wpf.Ui.Controls;
 
 using LiveCaptionsTranslator.apis;
 using LiveCaptionsTranslator.models;
+using LiveCaptionsTranslator.utils;
 using LiveCaptionsTranslator.Utils;
 using Button = Wpf.Ui.Controls.Button;
 using Color = System.Windows.Media.Color;
@@ -54,31 +55,18 @@ namespace LiveCaptionsTranslator
             {
                 Translator.Caption.PropertyChanged += TranslatedChanged;
                 Translator.Setting.PropertyChanged += SettingChanged;
+                Translator.Setting.OverlayWindow.PropertyChanged += OverlayStyleChanged;
                 RefreshLayoutMode();
-                RenderStackedBilingualLines();
+                ApplyAllVisualStyles();
             };
             Unloaded += (s, e) =>
             {
                 Translator.Caption.PropertyChanged -= TranslatedChanged;
                 Translator.Setting.PropertyChanged -= SettingChanged;
+                Translator.Setting.OverlayWindow.PropertyChanged -= OverlayStyleChanged;
             };
 
-            OriginalCaption.FontWeight = Translator.Setting.OverlayWindow.FontBold == Utils.FontBold.Both ?
-                FontWeights.Bold : FontWeights.Regular;
-            TranslatedCaption.FontWeight = Translator.Setting.OverlayWindow.FontBold >= Utils.FontBold.TranslationOnly ?
-                FontWeights.Bold : FontWeights.Regular;
-
-            OriginalCaptionDecorator.StrokeThickness = Translator.Setting.OverlayWindow.FontStroke;
-            TranslatedCaptionDecorator.StrokeThickness = Translator.Setting.OverlayWindow.FontStroke;
-
-            OriginalCaption.Foreground = colorMap[Translator.Setting.OverlayWindow.FontColor];
-            UpdateTranslationColor(colorMap[Translator.Setting.OverlayWindow.FontColor]);
-
-            BorderBackground.Background = colorMap[Translator.Setting.OverlayWindow.BackgroundColor];
-            BorderBackground.Opacity = Translator.Setting.OverlayWindow.Opacity;
-
-            ApplyFontSize();
-            ApplyBackgroundOpacity();
+            ApplyAllVisualStyles();
             RefreshLayoutMode();
         }
 
@@ -91,6 +79,45 @@ namespace LiveCaptionsTranslator
                 RefreshLayoutMode();
                 RenderStackedBilingualLines();
             }), DispatcherPriority.Background);
+        }
+
+        private void OverlayStyleChanged(object? sender, PropertyChangedEventArgs e)
+        {
+            Dispatcher.BeginInvoke(new Action(ApplyAllVisualStyles), DispatcherPriority.Background);
+        }
+
+        private void ApplyAllVisualStyles()
+        {
+            var st = Translator.Setting.OverlayWindow;
+            var solidBrush = colorMap[st.FontColor];
+            var zhFont = OverlayStyleHelper.BuildFontFamily(st.FontFamily, forJapaneseOriginal: false);
+            var jpFont = OverlayStyleHelper.BuildFontFamily(st.FontFamily, forJapaneseOriginal: true);
+            var strokeBrush = OverlayStyleHelper.CreateSmartStrokeBrush(st, solidBrush);
+
+            OriginalCaption.FontFamily = jpFont;
+            TranslatedCaption.FontFamily = zhFont;
+            OriginalCaption.FontWeight = st.FontBold == Utils.FontBold.Both ? FontWeights.Bold : FontWeights.Regular;
+            TranslatedCaption.FontWeight = st.FontBold >= Utils.FontBold.TranslationOnly ? FontWeights.Bold : FontWeights.Regular;
+
+            OriginalCaptionDecorator.Stroke = strokeBrush;
+            TranslatedCaptionDecorator.Stroke = strokeBrush;
+            OriginalCaptionDecorator.StrokeThickness = st.FontStroke;
+            TranslatedCaptionDecorator.StrokeThickness = st.FontStroke;
+
+            OriginalCaption.Foreground = OverlayStyleHelper.CreateOriginalBrush(st, solidBrush);
+            var transBrush = OverlayStyleHelper.CreateTranslationBrush(st, solidBrush, isLatest: true);
+            TranslatedCaption.Foreground = transBrush;
+            NoticePrefixRun.Foreground = solidBrush;
+            PreviousTranslationRun.Foreground = OverlayStyleHelper.CreateTranslationBrush(st, solidBrush, isLatest: false);
+            CurrentTranslationRun.Foreground = transBrush;
+
+            OriginalCaption.Effect = OverlayStyleHelper.CreateTextEffect(st, solidBrush, isLatest: false);
+            TranslatedCaption.Effect = OverlayStyleHelper.CreateTextEffect(st, solidBrush, isLatest: true);
+
+            BorderBackground.Background = colorMap[st.BackgroundColor];
+            ApplyBackgroundOpacity();
+            ApplyFontSize();
+            RenderStackedBilingualLines();
         }
 
         private void RefreshLayoutMode()
@@ -117,16 +144,20 @@ namespace LiveCaptionsTranslator
             Dispatcher.BeginInvoke(new Action(() =>
             {
                 StackedBilingualPanel.Children.Clear();
+                var st = Translator.Setting.OverlayWindow;
                 var lines = Translator.Caption.OverlayBilingualLines;
-                var baseBrush = colorMap[Translator.Setting.OverlayWindow.FontColor];
-                var baseFontSize = Math.Max(11, Translator.Setting.OverlayWindow.FontSize);
-                var transWeight = Translator.Setting.OverlayWindow.FontBold >= Utils.FontBold.TranslationOnly
+                var baseBrush = colorMap[st.FontColor];
+                var baseFontSize = Math.Max(11, st.FontSize);
+                var transWeight = st.FontBold >= Utils.FontBold.TranslationOnly
                     ? FontWeights.Bold : FontWeights.SemiBold;
-                var origWeight = Translator.Setting.OverlayWindow.FontBold == Utils.FontBold.Both
+                var origWeight = st.FontBold == Utils.FontBold.Both
                     ? FontWeights.Bold : FontWeights.Regular;
-                double stroke = Translator.Setting.OverlayWindow.FontStroke;
+                double stroke = st.FontStroke;
 
-                var accentBrush = CreateHighlightBrush(baseBrush);
+                var zhFont = OverlayStyleHelper.BuildFontFamily(st.FontFamily, forJapaneseOriginal: false);
+                var jpFont = OverlayStyleHelper.BuildFontFamily(st.FontFamily, forJapaneseOriginal: true);
+                var strokeBrush = OverlayStyleHelper.CreateSmartStrokeBrush(st, baseBrush);
+                var origBrush = OverlayStyleHelper.CreateOriginalBrush(st, baseBrush);
 
                 foreach (var item in lines)
                 {
@@ -137,14 +168,17 @@ namespace LiveCaptionsTranslator
                         Opacity = item.LineOpacity
                     };
 
+                    var transBrush = OverlayStyleHelper.CreateTranslationBrush(st, baseBrush, item.IsLatest);
                     var transBlock = new TextBlock
                     {
                         Text = item.Trans,
                         TextWrapping = TextWrapping.Wrap,
+                        FontFamily = zhFont,
                         FontSize = item.IsLatest ? baseFontSize * 1.25 : baseFontSize * 1.05,
                         FontWeight = item.IsDraft ? FontWeights.Normal : transWeight,
                         FontStyle = item.IsDraft ? FontStyles.Italic : FontStyles.Normal,
-                        Foreground = item.IsLatest ? accentBrush : baseBrush,
+                        Foreground = transBrush,
+                        Effect = stroke <= 0 ? OverlayStyleHelper.CreateTextEffect(st, baseBrush, item.IsLatest) : null,
                         Visibility = onlyMode == CaptionVisible.SubtitleOnly ? Visibility.Collapsed : Visibility.Visible
                     };
 
@@ -152,23 +186,26 @@ namespace LiveCaptionsTranslator
                     {
                         Text = item.Orig,
                         TextWrapping = TextWrapping.Wrap,
+                        FontFamily = jpFont,
                         FontSize = item.IsLatest ? baseFontSize * 0.95 : baseFontSize * 0.85,
                         FontWeight = origWeight,
                         FontStyle = item.IsDraft ? FontStyles.Italic : FontStyles.Normal,
-                        Foreground = baseBrush,
-                        Opacity = 0.82,
+                        Foreground = origBrush,
+                        Opacity = 0.88,
+                        Effect = stroke <= 0 ? OverlayStyleHelper.CreateTextEffect(st, baseBrush, isLatest: false) : null,
                         Margin = new Thickness(0, 1, 0, 0),
                         Visibility = (onlyMode == CaptionVisible.TranslationOnly || string.IsNullOrWhiteSpace(item.Orig))
                             ? Visibility.Collapsed : Visibility.Visible
                     };
 
-                    UIElement WrapStroke(TextBlock tb)
+                    UIElement WrapStroke(TextBlock tb, bool isLatestLine)
                     {
                         if (stroke <= 0) return tb;
                         return new StrokeDecorator
                         {
-                            Stroke = Brushes.Black,
+                            Stroke = strokeBrush,
                             StrokeThickness = stroke,
+                            Effect = OverlayStyleHelper.CreateTextEffect(st, baseBrush, isLatestLine),
                             Child = tb
                         };
                     }
@@ -176,16 +213,16 @@ namespace LiveCaptionsTranslator
                     if (SwitchMode == CaptionLocation.SubtitleTop)
                     {
                         if (origBlock.Visibility == Visibility.Visible)
-                            group.Children.Add(WrapStroke(origBlock));
+                            group.Children.Add(WrapStroke(origBlock, false));
                         if (transBlock.Visibility == Visibility.Visible)
-                            group.Children.Add(WrapStroke(transBlock));
+                            group.Children.Add(WrapStroke(transBlock, item.IsLatest));
                     }
                     else
                     {
                         if (transBlock.Visibility == Visibility.Visible)
-                            group.Children.Add(WrapStroke(transBlock));
+                            group.Children.Add(WrapStroke(transBlock, item.IsLatest));
                         if (origBlock.Visibility == Visibility.Visible)
-                            group.Children.Add(WrapStroke(origBlock));
+                            group.Children.Add(WrapStroke(origBlock, false));
                     }
 
                     StackedBilingualPanel.Children.Add(group);
@@ -348,13 +385,32 @@ namespace LiveCaptionsTranslator
 
         private void FontColorCycle_Click(object sender, RoutedEventArgs e)
         {
+            Translator.Setting.OverlayWindow.TextTheme = "Solid";
             Translator.Setting.OverlayWindow.FontColor++;
             if (Translator.Setting.OverlayWindow.FontColor > ColorEnum.Black)
                 Translator.Setting.OverlayWindow.FontColor = ColorEnum.White;
-            OriginalCaption.Foreground = colorMap[Translator.Setting.OverlayWindow.FontColor];
-            TranslatedCaption.Foreground = colorMap[Translator.Setting.OverlayWindow.FontColor];
-            UpdateTranslationColor(colorMap[Translator.Setting.OverlayWindow.FontColor]);
-            RenderStackedBilingualLines();
+            ApplyAllVisualStyles();
+        }
+
+        private void GradientThemeCycle_Click(object sender, RoutedEventArgs e)
+        {
+            string next = OverlayStyleHelper.GetNextThemeId(Translator.Setting.OverlayWindow.TextTheme);
+            Translator.Setting.OverlayWindow.TextTheme = next;
+            var preset = OverlayStyleHelper.Presets.FirstOrDefault(p => p.Id == next);
+            if (preset != null)
+            {
+                string label = LocalizationManager.CurrentLanguage == "en-US" ? preset.NameEn : preset.NameZh;
+                CornerBadge.Text = label;
+            }
+            ApplyAllVisualStyles();
+        }
+
+        private void FontFamilyCycle_Click(object sender, RoutedEventArgs e)
+        {
+            string next = OverlayStyleHelper.GetNextQuickFont(Translator.Setting.OverlayWindow.FontFamily);
+            Translator.Setting.OverlayWindow.FontFamily = next;
+            CornerBadge.Text = next;
+            ApplyAllVisualStyles();
         }
 
         private void BackgroundOpacityIncrease_Click(object sender, RoutedEventArgs e)
