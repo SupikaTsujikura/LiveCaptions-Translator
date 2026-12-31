@@ -207,6 +207,7 @@ namespace LiveCaptionsTranslator
                 {
                     Translator.Setting.CaptureRegion = selector.SelectedRegion;
                     Translator.ScreenOcrPipeline.ClearCache();
+                    RegionSelectorWindow.FlashRegionPreview(selector.SelectedRegion, durationMs: 1600);
                 }
             }
             finally
@@ -214,6 +215,13 @@ namespace LiveCaptionsTranslator
                 if (wasVisible) mainWin!.Show();
                 RefreshRegionStatus();
             }
+        }
+
+        private void PreviewRegionButton_Click(object sender, RoutedEventArgs e)
+        {
+            string region = Translator.Setting?.CaptureRegion ?? "";
+            if (!string.IsNullOrWhiteSpace(region))
+                RegionSelectorWindow.FlashRegionPreview(region, durationMs: 2500);
         }
 
         private void ClearRegionButton_Click(object sender, RoutedEventArgs e)

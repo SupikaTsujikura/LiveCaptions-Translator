@@ -69,7 +69,7 @@ namespace LiveCaptionsTranslator.apis
         private DateTime lastOcrTextTimeUtc = DateTime.MinValue;
 
         public bool IsRunning => isRunning;
-        public bool HasRecentScreenText => (DateTime.UtcNow - lastOcrTextTimeUtc).TotalSeconds < 3.5;
+        public bool HasRecentScreenText => (DateTime.UtcNow - lastOcrTextTimeUtc).TotalSeconds < 5.0;
 
         public void Start()
         {
@@ -171,13 +171,27 @@ namespace LiveCaptionsTranslator.apis
                     byte[] thumb = ComputeGrayscaleThumb(bmp, 48, 16);
                     double diff = lastThumb == null ? 1.0 : ComputeMeanAbsDiff(lastThumb, thumb);
                     lastThumb = thumb;
+                    DateTime now = DateTime.UtcNow;
 
-                    // Skip OCR when pixels are completely identical after settling
+                    // If mid-scroll animation is happening (large pixel jump), wait 1 tiny tick (80ms)
+                    // so we OCR the crisp settled full lyric instead of a clipped half-scrolled fragment!
+                    if (diff > 0.025)
+                    {
+                        staticTicks = 0;
+                        continue;
+                    }
+
+                    // Skip redundant OCR when pixels are completely static after settling,
+                    // CRITICAL: keep activeScreenLines & lastOcrTextTimeUtc refreshed while static
+                    // so static lyrics NEVER expire/re-trigger and Audio never collides!
                     if (diff < 0.004)
                     {
                         staticTicks++;
                         if (staticTicks > 2)
+                        {
+                            RefreshStaticTimestamps(now);
                             continue;
+                        }
                     }
                     else
                     {
@@ -185,13 +199,13 @@ namespace LiveCaptionsTranslator.apis
                     }
 
                     var lines = await RecognizeJapaneseLinesAsync(bmp);
-                    DateTime now = DateTime.UtcNow;
+                    now = DateTime.UtcNow;
 
                     if (lines.Count > 0)
                         lastOcrTextTimeUtc = now;
 
                     // Edge-trigger detection: ONLY emit lines that just entered the screen (OFF -> ON)!
-                    // Lines that scroll off screen are expired after 0.6s so real repeated chorus lines WILL fire again!
+                    // Lines that genuinely scroll off screen expire after 0.65s so real chorus repeats DO fire again!
                     var newlyEntered = DetectNewlyEnteredLines(lines, now);
                     if (newlyEntered.Count > 0 && pendingChannel != null)
                     {
@@ -320,6 +334,19 @@ namespace LiveCaptionsTranslator.apis
                 {
                     UpdateError($"[ERROR] OCR: {ex.Message}");
                     await Task.Delay(400, token);
+                }
+            }
+        }
+
+        private void RefreshStaticTimestamps(DateTime now)
+        {
+            lock (stateLock)
+            {
+                if (activeScreenLines.Count > 0)
+                {
+                    lastOcrTextTimeUtc = now;
+                    foreach (var k in activeScreenLines.Keys.ToList())
+                        activeScreenLines[k] = now;
                 }
             }
         }
@@ -510,7 +537,11 @@ namespace LiveCaptionsTranslator.apis
             if (string.IsNullOrEmpty(a) || string.IsNullOrEmpty(b)) return false;
             if (a == b) return true;
             int minLen = Math.Min(a.Length, b.Length);
-            if (minLen >= 4 && (a.Contains(b, StringComparison.Ordinal) || b.Contains(a, StringComparison.Ordinal)))
+            int maxLen = Math.Max(a.Length, b.Length);
+            // Only treat substring as duplicate when lengths are close (<= 1.35x);
+            // NEVER let a short half-scrolled prefix ("どこまでも左") block the full line ("どこまでも左右出来るわけだし")!
+            if (minLen >= 4 && (double)maxLen / minLen <= 1.35 &&
+                (a.Contains(b, StringComparison.Ordinal) || b.Contains(a, StringComparison.Ordinal)))
                 return true;
             return TextUtil.Similarity(a, b) >= 0.78;
         }

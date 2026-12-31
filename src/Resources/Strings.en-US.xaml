@@ -43,6 +43,7 @@
     <sys:String x:Key="Set_VocalBoost">Vocal Boost (ffmpeg)</sys:String>
     <sys:String x:Key="Set_ScreenRegion">Lyric/Subtitle Region</sys:String>
     <sys:String x:Key="Set_SelectRegion">Select Region</sys:String>
+    <sys:String x:Key="Set_PreviewRegion">Show Box</sys:String>
     <sys:String x:Key="Set_ClearRegion">Clear</sys:String>
     <sys:String x:Key="Set_RegionNotSet">Not selected</sys:String>
     <sys:String x:Key="Set_RegionSelected">Selected</sys:String>

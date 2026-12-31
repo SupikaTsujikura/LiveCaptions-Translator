@@ -106,5 +106,64 @@ namespace LiveCaptionsTranslator
             Canvas.SetLeft(SizeBadge, x);
             Canvas.SetTop(SizeBadge, Math.Max(4, y - 24));
         }
+
+        /// <summary>
+        /// Briefly flashes a click-through glowing border on screen showing the exact physical capture box.
+        /// </summary>
+        public static void FlashRegionPreview(string regionStr, int durationMs = 2200)
+        {
+            try
+            {
+                var p = regionStr.Split(',');
+                if (p.Length != 4) return;
+                int px = int.Parse(p[0].Trim());
+                int py = int.Parse(p[1].Trim());
+                int pw = int.Parse(p[2].Trim());
+                int ph = int.Parse(p[3].Trim());
+                if (pw < 20 || ph < 20) return;
+
+                var preview = new Window
+                {
+                    WindowStyle = WindowStyle.None,
+                    AllowsTransparency = true,
+                    Background = Brushes.Transparent,
+                    Topmost = true,
+                    ShowInTaskbar = false,
+                    IsHitTestVisible = false,
+                    ResizeMode = ResizeMode.NoResize,
+                    Content = new Border
+                    {
+                        BorderBrush = new SolidColorBrush(Color.FromRgb(76, 194, 255)),
+                        BorderThickness = new Thickness(3),
+                        Background = new SolidColorBrush(Color.FromArgb(30, 76, 194, 255)),
+                        CornerRadius = new CornerRadius(4)
+                    }
+                };
+
+                preview.Loaded += (_, _) =>
+                {
+                    var src = PresentationSource.FromVisual(preview);
+                    double dpiX = src?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
+                    double dpiY = src?.CompositionTarget?.TransformToDevice.M22 ?? 1.0;
+                    preview.Left = px / dpiX;
+                    preview.Top = py / dpiY;
+                    preview.Width = pw / dpiX;
+                    preview.Height = ph / dpiY;
+                };
+
+                preview.Show();
+                var timer = new System.Windows.Threading.DispatcherTimer
+                {
+                    Interval = TimeSpan.FromMilliseconds(durationMs)
+                };
+                timer.Tick += (_, _) =>
+                {
+                    timer.Stop();
+                    try { preview.Close(); } catch { }
+                };
+                timer.Start();
+            }
+            catch { }
+        }
     }
 }

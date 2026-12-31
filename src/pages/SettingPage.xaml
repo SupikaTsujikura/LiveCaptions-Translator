@@ -179,6 +179,14 @@
                                 <TextBlock Text="{DynamicResource Set_SelectRegion}" />
                             </ui:Button>
                             <ui:Button
+                                x:Name="PreviewRegionButton"
+                                Margin="6,0,0,0"
+                                Height="30"
+                                Padding="8,4,8,4"
+                                Click="PreviewRegionButton_Click">
+                                <TextBlock Text="{DynamicResource Set_PreviewRegion}" />
+                            </ui:Button>
+                            <ui:Button
                                 x:Name="ClearRegionButton"
                                 Margin="6,0,0,0"
                                 Height="30"
