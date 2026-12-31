@@ -23,9 +23,17 @@ namespace LiveCaptionsTranslator.utils
                  window == null || window.Current.ClassName.CompareTo("LiveCaptionsDesktopWindow") != 0;
                  attemptCount++)
             {
-                window = FindWindowByPId(process.Id);
-                if (attemptCount > 10000)
+                try
+                {
+                    window = FindWindowByPId(process.Id);
+                }
+                catch
+                {
+                    window = null;
+                }
+                if (attemptCount > 200)
                     throw new Exception("Failed to launch LiveCaptions!");
+                Thread.Sleep(50);
             }
 
             return window;
@@ -93,6 +101,16 @@ namespace LiveCaptionsTranslator.utils
             {
                 captionsTextBlock = null;
                 throw;
+            }
+            catch (System.Runtime.InteropServices.COMException)
+            {
+                captionsTextBlock = null;
+                return string.Empty;
+            }
+            catch (InvalidOperationException)
+            {
+                captionsTextBlock = null;
+                return string.Empty;
             }
         }
 

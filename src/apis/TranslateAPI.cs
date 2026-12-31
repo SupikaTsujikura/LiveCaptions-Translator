@@ -47,7 +47,7 @@ namespace LiveCaptionsTranslator.apis
 
         private static readonly HttpClient client = new HttpClient()
         {
-            Timeout = TimeSpan.FromSeconds(8)
+            Timeout = TimeSpan.FromSeconds(15)
         };
         private static int openai_fallback_index = 0;
 
@@ -79,24 +79,36 @@ namespace LiveCaptionsTranslator.apis
                 }
             }
 
-            client.DefaultRequestHeaders.Clear();
-            client.DefaultRequestHeaders.Add("Authorization", $"Bearer {config.ApiKey}");
+            string normalizedUrl = TextUtil.NormalizeUrl(config.ApiUrl);
+            bool preferStrictOpenAI =
+                normalizedUrl.Contains("generativelanguage.googleapis.com", StringComparison.OrdinalIgnoreCase) ||
+                normalizedUrl.Contains("api.openai.com", StringComparison.OrdinalIgnoreCase) ||
+                normalizedUrl.Contains("api.deepseek.com", StringComparison.OrdinalIgnoreCase);
 
             HttpResponseMessage response;
             try
             {
                 while (true)
                 {
-                    var requestData = LLMRequestDataFactory.Create(openai_fallback_index,
-                        config.ModelName, messages, config.Temperature);
+                    object requestData = preferStrictOpenAI
+                        ? LLMRequestDataFactory.Create("strictOpenAI", config.ModelName, messages, config.Temperature)
+                        : LLMRequestDataFactory.Create(openai_fallback_index, config.ModelName, messages, config.Temperature);
                     string jsonContent = JsonSerializer.Serialize(requestData, requestData.GetType());
-                    var content = new StringContent(jsonContent, Encoding.UTF8, "application/json");
 
-                    response = await client.PostAsync(TextUtil.NormalizeUrl(config.ApiUrl), content, token);
-                    if (response.StatusCode != HttpStatusCode.BadRequest &&
-                        response.StatusCode != HttpStatusCode.UnprocessableEntity)
+                    using var request = new HttpRequestMessage(HttpMethod.Post, normalizedUrl)
+                    {
+                        Content = new StringContent(jsonContent, Encoding.UTF8, "application/json")
+                    };
+                    if (!string.IsNullOrWhiteSpace(config.ApiKey))
+                        request.Headers.Authorization =
+                            new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", config.ApiKey);
+
+                    response = await client.SendAsync(request, token);
+                    if (preferStrictOpenAI ||
+                        (response.StatusCode != HttpStatusCode.BadRequest &&
+                         response.StatusCode != HttpStatusCode.UnprocessableEntity))
                         break;
-                    Thread.Sleep(15);
+                    await Task.Delay(15, token);
 
                     openai_fallback_index++;
                     if (openai_fallback_index >= LLMRequestDataFactory.FallbackCount)
@@ -109,7 +121,7 @@ namespace LiveCaptionsTranslator.apis
             catch (OperationCanceledException ex)
             {
                 if (ex.Message.StartsWith("The request"))
-                    return $"[ERROR] Translation Failed: The request was canceled due to timeout (> 8 seconds), " +
+                    return $"[ERROR] Translation Failed: The request was canceled due to timeout (> 15 seconds), " +
                            $"please use a faster API or check network connection.";
                 throw;
             }
@@ -120,13 +132,25 @@ namespace LiveCaptionsTranslator.apis
 
             if (response.IsSuccessStatusCode)
             {
-                string responseString = await response.Content.ReadAsStringAsync();
+                string responseString = await response.Content.ReadAsStringAsync(token);
                 var responseObj = JsonSerializer.Deserialize<OpenAIConfig.Response>(responseString);
-                var output = responseObj.choices[0].message.content;
-                return RegexPatterns.ModelThinking().Replace(output, "");
+                var output = responseObj?.choices?[0]?.message?.content ?? string.Empty;
+                return RegexPatterns.ModelThinking().Replace(output, "").Trim();
             }
             else
-                return $"[ERROR] Translation Failed: HTTP Error - {response.StatusCode}";
+            {
+                string errBody = string.Empty;
+                try
+                {
+                    errBody = await response.Content.ReadAsStringAsync(token);
+                    if (errBody.Length > 160)
+                        errBody = errBody.Substring(0, 160);
+                }
+                catch { }
+                return string.IsNullOrWhiteSpace(errBody)
+                    ? $"[ERROR] Translation Failed: HTTP Error - {response.StatusCode}"
+                    : $"[ERROR] Translation Failed: HTTP {(int)response.StatusCode} ({response.StatusCode}) - {errBody}";
+            }
         }
 
         public static async Task<string> Ollama(string text, CancellationToken token = default)
@@ -158,7 +182,7 @@ namespace LiveCaptionsTranslator.apis
                 }
             }
 
-            var requestData = LLMRequestDataFactory.Create("Ollama", config.ModelName, messages, config.Temperature);
+            var requestData = (BaseLLMRequestData)LLMRequestDataFactory.Create("Ollama", config.ModelName, messages, config.Temperature);
             requestData.keep_alive = config.keep_alive;
             string jsonContent = JsonSerializer.Serialize(requestData, requestData.GetType());
             var content = new StringContent(jsonContent, Encoding.UTF8, "application/json");

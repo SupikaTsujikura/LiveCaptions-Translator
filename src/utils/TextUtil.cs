@@ -32,10 +32,13 @@ namespace LiveCaptionsTranslator.utils
             for (int i = 0; i < splits.Length; i++)
             {
                 splits[i] = splits[i].Trim();
-                if (i == splits.Length - 1)
+                if (i == splits.Length - 1 || string.IsNullOrEmpty(splits[i]))
                     continue;
 
                 char lastChar = splits[i][^1];
+                if (Array.IndexOf(PUNC_EOS, lastChar) != -1)
+                    continue;
+
                 if (Encoding.UTF8.GetByteCount(splits[i]) >= byteThreshold)
                     splits[i] += isCJChar(lastChar) ? "。" : ". ";
                 else

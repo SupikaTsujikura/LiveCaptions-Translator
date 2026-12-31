@@ -2,6 +2,16 @@ namespace LiveCaptionsTranslator.models
 {
     // Reasoning/thinking for all LLMs is disabled or minimal to reduce response time.
 
+    public class StrictOpenAIRequestData(string model, List<BaseLLMConfig.Message> messages, double temperature)
+    {
+        public string model { get; set; } = model;
+        public List<BaseLLMConfig.Message> messages { get; set; } = messages;
+        public double temperature { get; set; } = temperature;
+
+        public int max_tokens { get; set; } = 128;
+        public bool stream { get; set; } = false;
+    }
+
     public class BaseLLMRequestData(string model, List<BaseLLMConfig.Message> messages, double temperature)
     {
         public string model { get; set; } = model;
