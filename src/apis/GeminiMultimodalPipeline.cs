@@ -4,6 +4,7 @@ using System.Net.Http;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using NAudio.CoreAudioApi;
 using NAudio.Wave;
 
 using LiveCaptionsTranslator.models;
@@ -24,7 +25,7 @@ namespace LiveCaptionsTranslator.apis
     {
         private static readonly HttpClient httpClient = new()
         {
-            Timeout = TimeSpan.FromSeconds(14)
+            Timeout = TimeSpan.FromSeconds(12)
         };
 
         private static readonly string[] FfmpegCandidates =
@@ -50,6 +51,7 @@ namespace LiveCaptionsTranslator.apis
         private Task? workerTask;
         private string? resolvedFfmpeg;
         private bool isRunning = false;
+        private volatile bool captureNeedsRestart = false;
 
         public bool IsRunning => isRunning;
 
@@ -62,8 +64,32 @@ namespace LiveCaptionsTranslator.apis
             cts = new CancellationTokenSource();
             isRunning = true;
 
+            if (!TryInitCapture(reportError: true))
+            {
+                isRunning = false;
+                return;
+            }
+
+            workerTask = Task.Run(() => SerialRollingLoopAsync(cts.Token));
+        }
+
+        private bool TryInitCapture(bool reportError)
+        {
             try
             {
+                if (capture != null)
+                {
+                    try
+                    {
+                        capture.DataAvailable -= OnAudioDataAvailable;
+                        capture.RecordingStopped -= OnRecordingStopped;
+                        capture.StopRecording();
+                        capture.Dispose();
+                    }
+                    catch { }
+                    capture = null;
+                }
+
                 capture = new WasapiLoopbackCapture();
                 captureFormat = capture.WaveFormat;
                 int bytesPerSec = Math.Max(1, captureFormat.AverageBytesPerSecond);
@@ -79,17 +105,26 @@ namespace LiveCaptionsTranslator.apis
                     newBytesSinceLastCall = 0;
                 }
 
+                captureNeedsRestart = false;
                 capture.DataAvailable += OnAudioDataAvailable;
+                capture.RecordingStopped += OnRecordingStopped;
                 capture.StartRecording();
+                return true;
             }
             catch (Exception ex)
             {
-                isRunning = false;
-                UpdateError($"[ERROR] WASAPI 音频捕获失败: {ex.Message}");
-                return;
+                if (reportError)
+                    UpdateError($"[ERROR] WASAPI 音频捕获失败: {ex.Message}");
+                return false;
             }
+        }
 
-            workerTask = Task.Run(() => SerialRollingLoopAsync(cts.Token));
+        private void OnRecordingStopped(object? sender, StoppedEventArgs e)
+        {
+            if (isRunning && !(cts?.IsCancellationRequested ?? true))
+            {
+                captureNeedsRestart = true;
+            }
         }
 
         public void Stop()
@@ -97,12 +132,14 @@ namespace LiveCaptionsTranslator.apis
             if (!isRunning)
                 return;
             isRunning = false;
+            captureNeedsRestart = false;
             try { cts?.Cancel(); } catch { }
             try
             {
                 if (capture != null)
                 {
                     capture.DataAvailable -= OnAudioDataAvailable;
+                    capture.RecordingStopped -= OnRecordingStopped;
                     capture.StopRecording();
                     capture.Dispose();
                     capture = null;
@@ -179,6 +216,21 @@ namespace LiveCaptionsTranslator.apis
                     await Task.Delay(150, token);
                     if (Translator.LogOnlyFlag)
                         continue;
+
+                    // Auto-recover WASAPI loopback capture if device switched or stream invalidated
+                    if (captureNeedsRestart || capture == null || capture.CaptureState != CaptureState.Capturing)
+                    {
+                        if (TryInitCapture(reportError: false))
+                        {
+                            fmt = captureFormat ?? WaveFormat.CreateIeeeFloatWaveFormat(48000, 2);
+                            bytesPerSec = Math.Max(1, fmt.AverageBytesPerSecond);
+                        }
+                        else
+                        {
+                            await Task.Delay(800, token);
+                            continue;
+                        }
+                    }
 
                     var setting = Translator.Setting;
                     if (setting == null || !setting.UsesGeminiAudio)
@@ -275,14 +327,22 @@ namespace LiveCaptionsTranslator.apis
                         caption.OverlayDraftTranslation = string.Empty;
                     }
                 }
-                catch (OperationCanceledException)
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
                 {
                     break;
+                }
+                catch (OperationCanceledException)
+                {
+                    // HttpClient timeout throws TaskCanceledException (subclass of OperationCanceledException).
+                    // NEVER break the worker loop on a transient network timeout — keep translating!
+                    if (Translator.Caption != null)
+                        Translator.Caption.OverlayNoticePrefix = "[超时重试]";
+                    try { await Task.Delay(300, token); } catch (OperationCanceledException) { break; }
                 }
                 catch (Exception ex)
                 {
                     UpdateError($"[ERROR] Gemini Audio: {ex.Message}");
-                    await Task.Delay(500, token);
+                    try { await Task.Delay(500, token); } catch (OperationCanceledException) { break; }
                 }
             }
         }

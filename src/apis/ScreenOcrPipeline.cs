@@ -222,13 +222,18 @@ namespace LiveCaptionsTranslator.apis
                         pendingChannel.Writer.TryWrite(newlyEntered);
                     }
                 }
-                catch (OperationCanceledException)
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
                 {
                     break;
                 }
+                catch (OperationCanceledException)
+                {
+                    // Transient cancellation from WinRT OCR or delay — do NOT terminate producer loop
+                    try { await Task.Delay(150, token); } catch (OperationCanceledException) { break; }
+                }
                 catch (Exception)
                 {
-                    await Task.Delay(250, token);
+                    try { await Task.Delay(250, token); } catch (OperationCanceledException) { break; }
                 }
             }
         }
@@ -336,14 +341,22 @@ namespace LiveCaptionsTranslator.apis
                         await CommitPairsAsync(cleanPairs, sw.ElapsedMilliseconds, token);
                     }
                 }
-                catch (OperationCanceledException)
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
                 {
                     break;
+                }
+                catch (OperationCanceledException)
+                {
+                    // HttpClient 10s timeout throws TaskCanceledException (subclass of OperationCanceledException).
+                    // NEVER kill the OCR translation consumer loop on a transient API timeout!
+                    if (Translator.Caption != null)
+                        Translator.Caption.OverlayNoticePrefix = "[超时重试]";
+                    try { await Task.Delay(250, token); } catch (OperationCanceledException) { break; }
                 }
                 catch (Exception ex)
                 {
                     UpdateError($"[ERROR] OCR: {ex.Message}");
-                    await Task.Delay(400, token);
+                    try { await Task.Delay(400, token); } catch (OperationCanceledException) { break; }
                 }
             }
         }
