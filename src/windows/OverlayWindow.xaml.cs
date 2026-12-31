@@ -9,10 +9,12 @@ using System.Windows.Threading;
 using Wpf.Ui.Controls;
 
 using LiveCaptionsTranslator.apis;
+using LiveCaptionsTranslator.models;
 using LiveCaptionsTranslator.Utils;
 using Button = Wpf.Ui.Controls.Button;
 using Color = System.Windows.Media.Color;
 using ColorEnum = LiveCaptionsTranslator.Utils.Color;
+using TextBlock = System.Windows.Controls.TextBlock;
 
 namespace LiveCaptionsTranslator
 {
@@ -38,6 +40,7 @@ namespace LiveCaptionsTranslator
             {
                 onlyMode = value;
                 ResizeForOnlyMode();
+                RenderStackedBilingualLines();
             }
         }
         public CaptionLocation SwitchMode { get; set; } = CaptionLocation.TranslationTop;
@@ -47,8 +50,18 @@ namespace LiveCaptionsTranslator
             InitializeComponent();
             DataContext = Translator.Caption;
 
-            Loaded += (s, e) => Translator.Caption.PropertyChanged += TranslatedChanged;
-            Unloaded += (s, e) => Translator.Caption.PropertyChanged -= TranslatedChanged;
+            Loaded += (s, e) =>
+            {
+                Translator.Caption.PropertyChanged += TranslatedChanged;
+                Translator.Setting.PropertyChanged += SettingChanged;
+                RefreshLayoutMode();
+                RenderStackedBilingualLines();
+            };
+            Unloaded += (s, e) =>
+            {
+                Translator.Caption.PropertyChanged -= TranslatedChanged;
+                Translator.Setting.PropertyChanged -= SettingChanged;
+            };
 
             OriginalCaption.FontWeight = Translator.Setting.OverlayWindow.FontBold == Utils.FontBold.Both ?
                 FontWeights.Bold : FontWeights.Regular;
@@ -66,6 +79,127 @@ namespace LiveCaptionsTranslator
 
             ApplyFontSize();
             ApplyBackgroundOpacity();
+            RefreshLayoutMode();
+        }
+
+        private bool UseStackedMode => Translator.Setting?.IsEnhancedDirectMode == true;
+
+        private void SettingChanged(object? sender, PropertyChangedEventArgs e)
+        {
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                RefreshLayoutMode();
+                RenderStackedBilingualLines();
+            }), DispatcherPriority.Background);
+        }
+
+        private void RefreshLayoutMode()
+        {
+            if (UseStackedMode)
+            {
+                StackedBilingualPanel.Visibility = Visibility.Visible;
+                TranslatedCaptionCard.Visibility = Visibility.Collapsed;
+                OriginalCaptionCard.Visibility = Visibility.Collapsed;
+            }
+            else
+            {
+                StackedBilingualPanel.Visibility = Visibility.Collapsed;
+                TranslatedCaptionCard.Visibility = onlyMode == CaptionVisible.SubtitleOnly ? Visibility.Collapsed : Visibility.Visible;
+                OriginalCaptionCard.Visibility = onlyMode == CaptionVisible.TranslationOnly ? Visibility.Collapsed : Visibility.Visible;
+            }
+        }
+
+        private void RenderStackedBilingualLines()
+        {
+            if (!UseStackedMode || Translator.Caption == null)
+                return;
+
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                StackedBilingualPanel.Children.Clear();
+                var lines = Translator.Caption.OverlayBilingualLines;
+                var baseBrush = colorMap[Translator.Setting.OverlayWindow.FontColor];
+                var baseFontSize = Math.Max(11, Translator.Setting.OverlayWindow.FontSize);
+                var transWeight = Translator.Setting.OverlayWindow.FontBold >= Utils.FontBold.TranslationOnly
+                    ? FontWeights.Bold : FontWeights.SemiBold;
+                var origWeight = Translator.Setting.OverlayWindow.FontBold == Utils.FontBold.Both
+                    ? FontWeights.Bold : FontWeights.Regular;
+                double stroke = Translator.Setting.OverlayWindow.FontStroke;
+
+                var accentBrush = CreateHighlightBrush(baseBrush);
+
+                foreach (var item in lines)
+                {
+                    var group = new StackPanel
+                    {
+                        Orientation = Orientation.Vertical,
+                        Margin = new Thickness(0, 0, 0, item.IsLatest ? 2 : 7),
+                        Opacity = item.LineOpacity
+                    };
+
+                    var transBlock = new TextBlock
+                    {
+                        Text = item.Trans,
+                        TextWrapping = TextWrapping.Wrap,
+                        FontSize = item.IsLatest ? baseFontSize * 1.25 : baseFontSize * 1.05,
+                        FontWeight = item.IsDraft ? FontWeights.Normal : transWeight,
+                        FontStyle = item.IsDraft ? FontStyles.Italic : FontStyles.Normal,
+                        Foreground = item.IsLatest ? accentBrush : baseBrush,
+                        Visibility = onlyMode == CaptionVisible.SubtitleOnly ? Visibility.Collapsed : Visibility.Visible
+                    };
+
+                    var origBlock = new TextBlock
+                    {
+                        Text = item.Orig,
+                        TextWrapping = TextWrapping.Wrap,
+                        FontSize = item.IsLatest ? baseFontSize * 0.95 : baseFontSize * 0.85,
+                        FontWeight = origWeight,
+                        FontStyle = item.IsDraft ? FontStyles.Italic : FontStyles.Normal,
+                        Foreground = baseBrush,
+                        Opacity = 0.82,
+                        Margin = new Thickness(0, 1, 0, 0),
+                        Visibility = (onlyMode == CaptionVisible.TranslationOnly || string.IsNullOrWhiteSpace(item.Orig))
+                            ? Visibility.Collapsed : Visibility.Visible
+                    };
+
+                    UIElement WrapStroke(TextBlock tb)
+                    {
+                        if (stroke <= 0) return tb;
+                        return new StrokeDecorator
+                        {
+                            Stroke = Brushes.Black,
+                            StrokeThickness = stroke,
+                            Child = tb
+                        };
+                    }
+
+                    if (SwitchMode == CaptionLocation.SubtitleTop)
+                    {
+                        if (origBlock.Visibility == Visibility.Visible)
+                            group.Children.Add(WrapStroke(origBlock));
+                        if (transBlock.Visibility == Visibility.Visible)
+                            group.Children.Add(WrapStroke(transBlock));
+                    }
+                    else
+                    {
+                        if (transBlock.Visibility == Visibility.Visible)
+                            group.Children.Add(WrapStroke(transBlock));
+                        if (origBlock.Visibility == Visibility.Visible)
+                            group.Children.Add(WrapStroke(origBlock));
+                    }
+
+                    StackedBilingualPanel.Children.Add(group);
+                }
+            }), DispatcherPriority.Background);
+        }
+
+        private static SolidColorBrush CreateHighlightBrush(SolidColorBrush baseBrush)
+        {
+            var c = baseBrush.Color;
+            // For white text, give latest translation a crisp pure-white or warm-gold tint for high readability
+            if (c.R > 230 && c.G > 230 && c.B > 230)
+                return new SolidColorBrush(Color.FromRgb(255, 255, 255));
+            return baseBrush;
         }
 
         private void Border_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -77,7 +211,6 @@ namespace LiveCaptionsTranslator
         private void TopThumb_OnDragDelta(object sender, DragDeltaEventArgs e)
         {
             double newHeight = this.Height - e.VerticalChange;
-
             if (newHeight >= this.MinHeight)
             {
                 this.Top += e.VerticalChange;
@@ -88,17 +221,13 @@ namespace LiveCaptionsTranslator
         private void BottomThumb_OnDragDelta(object sender, DragDeltaEventArgs e)
         {
             double newHeight = this.Height + e.VerticalChange;
-
             if (newHeight >= this.MinHeight)
-            {
                 this.Height = newHeight;
-            }
         }
 
         private void LeftThumb_OnDragDelta(object sender, DragDeltaEventArgs e)
         {
             double newWidth = this.Width - e.HorizontalChange;
-
             if (newWidth >= this.MinWidth)
             {
                 this.Left += e.HorizontalChange;
@@ -109,11 +238,8 @@ namespace LiveCaptionsTranslator
         private void RightThumb_OnDragDelta(object sender, DragDeltaEventArgs e)
         {
             double newWidth = this.Width + e.HorizontalChange;
-
             if (newWidth >= this.MinWidth)
-            {
                 this.Width = newWidth;
-            }
         }
 
         private void TopLeftThumb_OnDragDelta(object sender, DragDeltaEventArgs e)
@@ -140,20 +266,20 @@ namespace LiveCaptionsTranslator
             RightThumb_OnDragDelta(sender, e);
         }
 
-        private void TranslatedChanged(object sender, PropertyChangedEventArgs e)
+        private void TranslatedChanged(object? sender, PropertyChangedEventArgs e)
         {
-            ApplyFontSize();
+            if (e.PropertyName == "OverlayBilingualLines")
+            {
+                RenderStackedBilingualLines();
+            }
+            else
+            {
+                ApplyFontSize();
+            }
         }
 
-        private void Window_MouseEnter(object sender, MouseEventArgs e)
-        {
-            ControlPanel.Visibility = Visibility.Visible;
-        }
-
-        private void Window_MouseLeave(object sender, MouseEventArgs e)
-        {
-            ControlPanel.Visibility = Visibility.Hidden;
-        }
+        private void Window_MouseEnter(object sender, MouseEventArgs e) => ControlPanel.Visibility = Visibility.Visible;
+        private void Window_MouseLeave(object sender, MouseEventArgs e) => ControlPanel.Visibility = Visibility.Hidden;
 
         private void FontIncrease_Click(object sender, RoutedEventArgs e)
         {
@@ -161,6 +287,7 @@ namespace LiveCaptionsTranslator
             {
                 Translator.Setting.OverlayWindow.FontSize += StyleConsts.DELTA_FONT_SIZE;
                 ApplyFontSize();
+                RenderStackedBilingualLines();
             }
         }
 
@@ -170,6 +297,7 @@ namespace LiveCaptionsTranslator
             {
                 Translator.Setting.OverlayWindow.FontSize -= StyleConsts.DELTA_FONT_SIZE;
                 ApplyFontSize();
+                RenderStackedBilingualLines();
             }
         }
 
@@ -197,6 +325,7 @@ namespace LiveCaptionsTranslator
                     TranslatedCaption.FontWeight = FontWeights.Bold;
                     break;
             }
+            RenderStackedBilingualLines();
         }
 
         private void FontStrokeIncrease_Click(object sender, RoutedEventArgs e)
@@ -205,6 +334,7 @@ namespace LiveCaptionsTranslator
                 return;
             Translator.Setting.OverlayWindow.FontStroke += StyleConsts.DELTA_STROKE;
             ApplyFontStroke();
+            RenderStackedBilingualLines();
         }
 
         private void FontStrokeDecrease_Click(object sender, RoutedEventArgs e)
@@ -213,6 +343,7 @@ namespace LiveCaptionsTranslator
                 return;
             Translator.Setting.OverlayWindow.FontStroke -= StyleConsts.DELTA_STROKE;
             ApplyFontStroke();
+            RenderStackedBilingualLines();
         }
 
         private void FontColorCycle_Click(object sender, RoutedEventArgs e)
@@ -223,6 +354,7 @@ namespace LiveCaptionsTranslator
             OriginalCaption.Foreground = colorMap[Translator.Setting.OverlayWindow.FontColor];
             TranslatedCaption.Foreground = colorMap[Translator.Setting.OverlayWindow.FontColor];
             UpdateTranslationColor(colorMap[Translator.Setting.OverlayWindow.FontColor]);
+            RenderStackedBilingualLines();
         }
 
         private void BackgroundOpacityIncrease_Click(object sender, RoutedEventArgs e)
@@ -249,7 +381,6 @@ namespace LiveCaptionsTranslator
             if (Translator.Setting.OverlayWindow.BackgroundColor > ColorEnum.Black)
                 Translator.Setting.OverlayWindow.BackgroundColor = ColorEnum.White;
             BorderBackground.Background = colorMap[Translator.Setting.OverlayWindow.BackgroundColor];
-
             BorderBackground.Opacity = Translator.Setting.OverlayWindow.Opacity;
             ApplyBackgroundOpacity();
         }
@@ -261,19 +392,16 @@ namespace LiveCaptionsTranslator
 
             if (onlyMode == CaptionVisible.SubtitleOnly)
             {
-                // (0) Subtitle + Translation
                 symbolIcon.Symbol = SymbolRegular.PanelBottom20;
                 OnlyMode = CaptionVisible.Both;
             }
             else if (onlyMode == CaptionVisible.Both)
             {
-                // (1) Translation Only
                 symbolIcon.Symbol = SymbolRegular.PanelTopExpand20;
                 OnlyMode = CaptionVisible.TranslationOnly;
             }
             else
             {
-                // (2) Subtitle Only
                 symbolIcon.Symbol = SymbolRegular.PanelTopContract20;
                 OnlyMode = CaptionVisible.SubtitleOnly;
             }
@@ -293,6 +421,7 @@ namespace LiveCaptionsTranslator
                 Grid.SetRow(OriginalCaptionCard, 1);
                 SwitchMode = CaptionLocation.TranslationTop;
             }
+            RenderStackedBilingualLines();
         }
 
         private void ClickThrough_Click(object sender, RoutedEventArgs e)
@@ -305,9 +434,14 @@ namespace LiveCaptionsTranslator
 
         public void ResizeForOnlyMode()
         {
+            if (UseStackedMode)
+            {
+                RefreshLayoutMode();
+                return;
+            }
+
             if (onlyMode == CaptionVisible.TranslationOnly)
             {
-                // (1) Translation Only
                 OriginalCaptionCard.Visibility = Visibility.Collapsed;
                 this.MinHeight -= StyleConsts.DELTA_OVERLAY_HEIGHT;
                 this.Height -= StyleConsts.DELTA_OVERLAY_HEIGHT;
@@ -315,20 +449,17 @@ namespace LiveCaptionsTranslator
             }
             if (onlyMode == CaptionVisible.SubtitleOnly)
             {
-                // restore
                 OriginalCaptionCard.Visibility = Visibility.Visible;
                 this.Top -= StyleConsts.DELTA_OVERLAY_HEIGHT;
                 this.Height += StyleConsts.DELTA_OVERLAY_HEIGHT;
                 this.MinHeight += StyleConsts.DELTA_OVERLAY_HEIGHT;
 
-                // (2) Subtitle Only
                 TranslatedCaptionCard.Visibility = Visibility.Collapsed;
                 this.MinHeight -= StyleConsts.DELTA_OVERLAY_HEIGHT;
                 this.Height -= StyleConsts.DELTA_OVERLAY_HEIGHT;
             }
             else if (onlyMode == CaptionVisible.Both)
             {
-                // restore
                 TranslatedCaptionCard.Visibility = Visibility.Visible;
                 this.Height += StyleConsts.DELTA_OVERLAY_HEIGHT;
                 this.MinHeight += StyleConsts.DELTA_OVERLAY_HEIGHT;
@@ -360,7 +491,6 @@ namespace LiveCaptionsTranslator
         private void UpdateTranslationColor(SolidColorBrush brush)
         {
             var color = brush.Color;
-
             double target = 0.299 * color.R + 0.587 * color.G + 0.114 * color.B > 127 ? 0 : 255;
             byte r = (byte)Math.Clamp(color.R + (target - color.R) * 0.3, 0, 255);
             byte g = (byte)Math.Clamp(color.G + (target - color.G) * 0.4, 0, 255);

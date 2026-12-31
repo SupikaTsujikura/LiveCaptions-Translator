@@ -34,24 +34,26 @@
     <sys:String x:Key="Set_Off">关</sys:String>
     <sys:String x:Key="Set_UiLanguage">界面语言</sys:String>
     <sys:String x:Key="Set_InputSource">识别与输入模式</sys:String>
+    <sys:String x:Key="Set_Src_OcrAudioAuto">画面歌词 OCR + 音频兜底（红白 &lt;1s 推荐）</sys:String>
+    <sys:String x:Key="Set_Src_ScreenOcrOnly">仅画面歌词 OCR（&lt;1s 纯净模式）</sys:String>
+    <sys:String x:Key="Set_Src_GeminiAudio">Gemini 音频直译（6s 滚动整句）</sys:String>
     <sys:String x:Key="Set_Src_LiveCaptions">Win11 原生字幕</sys:String>
-    <sys:String x:Key="Set_Src_GeminiAudio">Gemini 音频直译</sys:String>
-    <sys:String x:Key="Set_Src_GeminiAudioVision">Gemini 音画双模（红白推荐）</sys:String>
-    <sys:String x:Key="Set_GeminiModel">Gemini 直译模型</sys:String>
-    <sys:String x:Key="Set_ChunkSec">音频切片(秒)</sys:String>
+    <sys:String x:Key="Set_GeminiModel">音频直译模型</sys:String>
+    <sys:String x:Key="Set_ChunkSec">音频步进(秒)</sys:String>
     <sys:String x:Key="Set_VocalBoost">抗混叠+人声增强</sys:String>
     <sys:String x:Key="Set_ScreenRegion">画面歌词框选</sys:String>
     <sys:String x:Key="Set_SelectRegion">框选歌词区</sys:String>
     <sys:String x:Key="Set_ClearRegion">清除框选</sys:String>
-    <sys:String x:Key="Set_RegionNotSet">未框选（将仅用音频）</sys:String>
+    <sys:String x:Key="Set_RegionNotSet">未框选</sys:String>
     <sys:String x:Key="Set_RegionSelected">已框选</sys:String>
+    <sys:String x:Key="Hint_SelectRegionFirst">请先在设置页点击「框选歌词区」框住画面里的日文歌词区域</sys:String>
     <sys:String x:Key="Set_LiveCaptionsTip">Win11 24H2 起需在系统实时字幕齿轮里切换识别语言。请点击“隐藏”而不是直接关闭它。</sys:String>
     <sys:String x:Key="Set_IntervalTip">仅在 Win11 原生字幕模式下生效：数值越小，字幕变化后调用翻译越频繁。</sys:String>
     <sys:String x:Key="Set_TranslateApiTip">Win11 原生字幕模式使用的翻译引擎。切换到 Gemini 音频/音画模式时，会自动复用 OpenAI 配置里的 Gemini API Key。</sys:String>
     <sys:String x:Key="Set_TargetLangTip">可下拉选择或直接输入 BCP 47 语言标签（如 zh-CN、en-US、ja-JP）。</sys:String>
     <sys:String x:Key="Set_ContextsTip">开启“上下文连贯”时保留的前文句数（必须大于等于“显示历史句数”）。</sys:String>
     <sys:String x:Key="Set_ContextAwareTip">携带前几句上下文一起翻译，显著提升日语省略主语与歌词连贯度。</sys:String>
-    <sys:String x:Key="Set_InputSourceTip">Win11 原生字幕：免费轻量，适合安静说话。&#x0A;Gemini 音频直译：跳过微软识别，ffmpeg 抗混叠+中置人声增强后由 Gemini 并发听译，告别断层静默。&#x0A;Gemini 音画双模（红白推荐）：同时截取画面歌词区 + 音频给 Gemini，唱歌直接“看”官方烧录歌词（极准），主持串场自动靠听音频兜底。</sys:String>
+    <sys:String x:Key="Set_InputSourceTip">画面歌词 OCR + 音频兜底（红白 &lt;1s 推荐）：用 Win11 本机离线日语 OCR（~30ms）抓完整官方歌词 + 快速纯文本直译（~500ms），总延迟 &lt;1 秒、整句显示不劈词；主持人无歌词时自动切 6s 滚动音频接管。&#x0A;仅画面歌词 OCR（&lt;1s 纯净模式）：只识画面歌词不听音频，0 伴奏干扰，费用极低。&#x0A;Gemini 音频直译（6s 滚动整句）：串行 6 秒滚动音频窗 + 完整句定稿/草稿原地预览，不再撞车重复。&#x0A;Win11 原生字幕：免费轻量，适合纯人声对话。</sys:String>
 
     <!-- 接口配置窗口 -->
     <sys:String x:Key="Win_ApiSettingTitle">API 接口配置</sys:String>

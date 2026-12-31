@@ -19,6 +19,7 @@ namespace LiveCaptionsTranslator
         private static readonly ConcurrentQueue<string> pendingTextQueue = new();
         private static readonly TranslationTaskQueue translationTaskQueue = new();
         private static readonly GeminiMultimodalPipeline geminiPipeline = new();
+        private static readonly ScreenOcrPipeline screenOcrPipeline = new();
 
         public static AutomationElement? Window
         {
@@ -28,6 +29,7 @@ namespace LiveCaptionsTranslator
         public static Caption? Caption => caption;
         public static Setting? Setting => setting;
         public static GeminiMultimodalPipeline GeminiPipeline => geminiPipeline;
+        public static ScreenOcrPipeline ScreenOcrPipeline => screenOcrPipeline;
 
         public static bool LogOnlyFlag { get; set; } = false;
         public static bool FirstUseFlag { get; set; } = false;
@@ -69,16 +71,26 @@ namespace LiveCaptionsTranslator
             if (Setting == null)
                 return;
 
-            if (Setting.IsGeminiDirectMode)
+            if (Setting.IsEnhancedDirectMode)
             {
                 if (Window != null)
                 {
                     try { LiveCaptionsHandler.HideLiveCaptions(Window); } catch { }
                 }
-                geminiPipeline.Start();
+
+                if (Setting.UsesScreenOcr)
+                    screenOcrPipeline.Start();
+                else
+                    screenOcrPipeline.Stop();
+
+                if (Setting.UsesGeminiAudio)
+                    geminiPipeline.Start();
+                else
+                    geminiPipeline.Stop();
             }
             else
             {
+                screenOcrPipeline.Stop();
                 geminiPipeline.Stop();
                 if (Window == null)
                     Task.Run(EnsureLiveCaptionsStarted);
@@ -446,16 +458,14 @@ namespace LiveCaptionsTranslator
                 Caption.Contexts.Dequeue();
             Caption?.Contexts.Enqueue(lastLog);
 
-            Caption?.OnPropertyChanged("DisplayLogCards");
-            Caption?.OnPropertyChanged("OverlayPreviousTranslation");
+            Caption?.NotifyBilingualLinesChanged();
         }
 
         public static void ClearContexts()
         {
             Caption?.Contexts.Clear();
 
-            Caption?.OnPropertyChanged("DisplayLogCards");
-            Caption?.OnPropertyChanged("OverlayPreviousTranslation");
+            Caption?.NotifyBilingualLinesChanged();
         }
 
         // If this text is too similar to the last one, overwrite it when logging.

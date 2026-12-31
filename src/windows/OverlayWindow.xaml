@@ -7,10 +7,10 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
     Title="Overlay Window"
-    Width="650"
-    Height="135"
-    MinWidth="650"
-    MinHeight="135"
+    Width="720"
+    Height="155"
+    MinWidth="520"
+    MinHeight="110"
     AllowsTransparency="True"
     Background="Transparent"
     MouseEnter="Window_MouseEnter"
@@ -50,6 +50,30 @@
                     </Style>
                 </Grid.Resources>
 
+                <!-- Quiet unobtrusive latency / status badge in top-right corner -->
+                <TextBlock
+                    x:Name="CornerBadge"
+                    Grid.Row="0"
+                    Margin="0,4,10,0"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Top"
+                    FontFamily="Consolas"
+                    FontSize="11"
+                    Foreground="#AAFFFFFF"
+                    IsHitTestVisible="False"
+                    Panel.ZIndex="2"
+                    Text="{Binding OverlayNoticePrefix, UpdateSourceTrigger=PropertyChanged}" />
+
+                <!-- Clean Vertical Stacked Multi-Line Bilingual Lyrics View (OCR / Gemini modes) -->
+                <StackPanel
+                    x:Name="StackedBilingualPanel"
+                    Grid.Row="0"
+                    Grid.RowSpan="2"
+                    Margin="12,8,12,10"
+                    Orientation="Vertical"
+                    Visibility="Collapsed" />
+
+                <!-- Classic Two-Card View (Win11 LiveCaptions mode) -->
                 <ui:Card
                     x:Name="TranslatedCaptionCard"
                     Grid.Row="0"
@@ -66,7 +90,7 @@
                             x:Name="TranslatedCaption"
                             FontSize="18"
                             Style="{StaticResource CaptionBlockStyle}">
-                            <Run x:Name="NoticePrefixRun" Text="{Binding OverlayNoticePrefix, UpdateSourceTrigger=PropertyChanged}" FontFamily="Consolas" />
+                            <Run x:Name="NoticePrefixRun" Text="" FontFamily="Consolas" />
                             <Run x:Name="PreviousTranslationRun" Text="{Binding OverlayPreviousTranslation, Mode=OneWay}" />
                             <Run x:Name="CurrentTranslationRun" Text="{Binding OverlayCurrentTranslation, UpdateSourceTrigger=PropertyChanged}" />
                         </TextBlock>
@@ -88,8 +112,7 @@
                             x:Name="OriginalCaption"
                             FontSize="15"
                             Style="{StaticResource CaptionBlockStyle}"
-                            Text="{Binding OverlayOriginalCaption, UpdateSourceTrigger=PropertyChanged}">
-                        </TextBlock>
+                            Text="{Binding OverlayOriginalCaption, UpdateSourceTrigger=PropertyChanged}" />
                     </local:StrokeDecorator>
                 </ui:Card>
 
@@ -99,7 +122,9 @@
                     Margin="0,0,5,5"
                     HorizontalAlignment="Right"
                     VerticalAlignment="Bottom"
-                    Orientation="Horizontal">
+                    Orientation="Horizontal"
+                    Panel.ZIndex="3"
+                    Visibility="Hidden">
                     <ui:Button
                         x:Name="FontSizeIncrease"
                         Background="#FFAAAAAA"

@@ -24,6 +24,7 @@ namespace LiveCaptionsTranslator
 
         private static void OnProcessExit(object? sender, EventArgs e)
         {
+            try { Translator.ScreenOcrPipeline.Dispose(); } catch { }
             try { Translator.GeminiPipeline.Dispose(); } catch { }
             if (Translator.Window != null)
             {

@@ -27,9 +27,9 @@ namespace LiveCaptionsTranslator.models
         private string? ignoredUpdateVersion;
 
         private string uiLanguage = "zh-CN";
-        private string inputSource = "LiveCaptions";
-        private string geminiDirectModel = "gemini-helium";
-        private double geminiChunkSeconds = 3.5;
+        private string inputSource = "OcrAudioAuto";
+        private string geminiDirectModel = "gemini-3.6-flash";
+        private double geminiChunkSeconds = 2.0;
         private bool geminiVocalBoost = true;
         private string captureRegion = "";
 
@@ -171,9 +171,20 @@ namespace LiveCaptionsTranslator.models
         }
 
         [JsonIgnore]
-        public bool IsGeminiDirectMode =>
-            string.Equals(inputSource, "GeminiAudio", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(inputSource, "GeminiAudioVision", StringComparison.OrdinalIgnoreCase);
+        public bool UsesScreenOcr =>
+            string.Equals(inputSource, "OcrAudioAuto", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(inputSource, "ScreenOcrOnly", StringComparison.OrdinalIgnoreCase);
+
+        [JsonIgnore]
+        public bool UsesGeminiAudio =>
+            string.Equals(inputSource, "OcrAudioAuto", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(inputSource, "GeminiAudio", StringComparison.OrdinalIgnoreCase);
+
+        [JsonIgnore]
+        public bool IsEnhancedDirectMode => UsesScreenOcr || UsesGeminiAudio;
+
+        [JsonIgnore]
+        public bool IsGeminiDirectMode => IsEnhancedDirectMode;
 
         public MainWindowState MainWindow
         {
@@ -340,6 +351,10 @@ namespace LiveCaptionsTranslator.models
                 if (!setting.ConfigIndices.ContainsKey(key))
                     setting.ConfigIndices[key] = 0;
             }
+
+            // Migrate legacy GeminiAudioVision mode to new OcrAudioAuto mode
+            if (string.Equals(setting.InputSource, "GeminiAudioVision", StringComparison.OrdinalIgnoreCase))
+                setting.inputSource = "OcrAudioAuto";
 
             return setting;
         }

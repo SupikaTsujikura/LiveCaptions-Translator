@@ -34,24 +34,26 @@
     <sys:String x:Key="Set_Off">Off</sys:String>
     <sys:String x:Key="Set_UiLanguage">UI Language</sys:String>
     <sys:String x:Key="Set_InputSource">Input Mode</sys:String>
+    <sys:String x:Key="Set_Src_OcrAudioAuto">Screen OCR + Audio (&lt;1s Rec.)</sys:String>
+    <sys:String x:Key="Set_Src_ScreenOcrOnly">Screen Lyrics OCR Only (&lt;1s)</sys:String>
+    <sys:String x:Key="Set_Src_GeminiAudio">Gemini Audio (6s Rolling)</sys:String>
     <sys:String x:Key="Set_Src_LiveCaptions">Win11 LiveCaptions</sys:String>
-    <sys:String x:Key="Set_Src_GeminiAudio">Gemini Audio</sys:String>
-    <sys:String x:Key="Set_Src_GeminiAudioVision">Gemini Audio + Screen</sys:String>
-    <sys:String x:Key="Set_GeminiModel">Gemini Direct Model</sys:String>
-    <sys:String x:Key="Set_ChunkSec">Chunk Interval (s)</sys:String>
+    <sys:String x:Key="Set_GeminiModel">Audio Model</sys:String>
+    <sys:String x:Key="Set_ChunkSec">Audio Stride (s)</sys:String>
     <sys:String x:Key="Set_VocalBoost">Vocal Boost (ffmpeg)</sys:String>
     <sys:String x:Key="Set_ScreenRegion">Lyric/Subtitle Region</sys:String>
     <sys:String x:Key="Set_SelectRegion">Select Region</sys:String>
     <sys:String x:Key="Set_ClearRegion">Clear</sys:String>
     <sys:String x:Key="Set_RegionNotSet">Not selected</sys:String>
     <sys:String x:Key="Set_RegionSelected">Selected</sys:String>
+    <sys:String x:Key="Hint_SelectRegionFirst">Click "Select Region" in Settings to box the on-screen Japanese lyrics area.</sys:String>
     <sys:String x:Key="Set_LiveCaptionsTip">After Windows 11 24H2, change the source language inside LiveCaptions. Click Hide instead of closing it directly.</sys:String>
     <sys:String x:Key="Set_IntervalTip">Determines how often the translate API is called in Win11 LiveCaptions mode. Smaller means more frequent.</sys:String>
     <sys:String x:Key="Set_TranslateApiTip">Used in Win11 LiveCaptions mode. Gemini Audio/Screen modes automatically reuse your OpenAI/Gemini API Key.</sys:String>
     <sys:String x:Key="Set_TargetLangTip">Select or type a BCP 47 language tag (e.g. zh-CN, en-US, ja-JP).</sys:String>
     <sys:String x:Key="Set_ContextsTip">Number of previous sentences kept as context (must be &gt;= Display Sentences).</sys:String>
     <sys:String x:Key="Set_ContextAwareTip">Include recent context for smoother translation (consumes slightly more tokens).</sys:String>
-    <sys:String x:Key="Set_InputSourceTip">Win11 LiveCaptions: lightweight offline speech recognition.&#x0A;Gemini Audio: captures system audio directly for singing/noisy streams.&#x0A;Gemini Audio + Screen: sends both audio and a cropped lyric/subtitle region screenshot to Gemini for ~99% accuracy on concerts like Kouhaku.</sys:String>
+    <sys:String x:Key="Set_InputSourceTip">Screen OCR + Audio (&lt;1s): Runs local Win11 Japanese OCR (~30ms) + fast text LLM (~500ms) for &lt;1s complete lyric lines; automatically falls back to 6s rolling audio when hosts talk without on-screen lyrics.&#x0A;Screen OCR Only (&lt;1s): Pure local OCR + fast text translation, zero audio interference.&#x0A;Gemini Audio (6s Rolling): Serial 6s rolling window with Complete/Draft split to avoid mid-sentence cuts and duplicates.&#x0A;Win11 LiveCaptions: Lightweight offline Windows speech recognition.</sys:String>
 
     <!-- SettingWindow -->
     <sys:String x:Key="Win_ApiSettingTitle">API Setting</sys:String>

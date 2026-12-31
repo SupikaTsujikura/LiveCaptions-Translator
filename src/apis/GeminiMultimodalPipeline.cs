@@ -1,11 +1,9 @@
-using System.Collections.Concurrent;
 using System.Diagnostics;
-using System.Drawing;
-using System.Drawing.Imaging;
 using System.IO;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using NAudio.Wave;
 
 using LiveCaptionsTranslator.models;
@@ -13,11 +11,20 @@ using LiveCaptionsTranslator.utils;
 
 namespace LiveCaptionsTranslator.apis
 {
+    /// <summary>
+    /// Serial 6-second rolling-window Gemini Audio pipeline:
+    /// - Eliminates 3-way concurrent context race & duplicate translations.
+    /// - Always provides 6s of continuous anti-aliased audio (ffmpeg SoXR + vocal boost)
+    ///   so Gemini hears full Japanese SOV sentence structure.
+    /// - Separates COMPLETE committed sentences (`confirmed`) from in-progress `draft`,
+    ///   so only complete bilingual lines enter the stacked lyric feed & history.
+    /// - Automatically yields to ScreenOcrPipeline when on-screen lyrics are active in OcrAudioAuto mode.
+    /// </summary>
     public sealed class GeminiMultimodalPipeline : IDisposable
     {
         private static readonly HttpClient httpClient = new()
         {
-            Timeout = TimeSpan.FromSeconds(18)
+            Timeout = TimeSpan.FromSeconds(14)
         };
 
         private static readonly string[] FfmpegCandidates =
@@ -29,20 +36,18 @@ namespace LiveCaptionsTranslator.apis
         ];
 
         private readonly object audioLock = new();
-        private readonly Queue<byte[]> rawAudioQueue = new();
-        private long queuedBytes = 0;
+        private byte[] rollingRing = Array.Empty<byte>();
+        private int ringWritePos = 0;
+        private int ringFilled = 0;
+        private long newBytesSinceLastCall = 0;
 
-        private readonly SemaphoreSlim inflightSemaphore = new(3, 3);
-        private readonly object stateLock = new();
-        private long seqCounter = 0;
-        private long lastDisplayedSeq = 0;
-        private string lastTranslatedText = string.Empty;
-        private string lastOriginalText = string.Empty;
+        private readonly LinkedList<string> recentCommittedNorms = new();
+        private const int MaxRecentNorms = 16;
 
         private WasapiLoopbackCapture? capture;
         private WaveFormat? captureFormat;
         private CancellationTokenSource? cts;
-        private Task? schedulerTask;
+        private Task? workerTask;
         private string? resolvedFfmpeg;
         private bool isRunning = false;
 
@@ -61,18 +66,30 @@ namespace LiveCaptionsTranslator.apis
             {
                 capture = new WasapiLoopbackCapture();
                 captureFormat = capture.WaveFormat;
+                int bytesPerSec = Math.Max(1, captureFormat.AverageBytesPerSecond);
+                // 6.5-second rolling ring buffer aligned to BlockAlign
+                int ringSize = bytesPerSec * 6 + (bytesPerSec / 2);
+                ringSize -= ringSize % Math.Max(1, captureFormat.BlockAlign);
+
+                lock (audioLock)
+                {
+                    rollingRing = new byte[ringSize];
+                    ringWritePos = 0;
+                    ringFilled = 0;
+                    newBytesSinceLastCall = 0;
+                }
+
                 capture.DataAvailable += OnAudioDataAvailable;
-                capture.RecordingStopped += (_, _) => { };
                 capture.StartRecording();
             }
             catch (Exception ex)
             {
                 isRunning = false;
-                Translator.Caption!.DisplayTranslatedCaption = $"[ERROR] WASAPI 音频捕获启动失败: {ex.Message}";
+                UpdateError($"[ERROR] WASAPI 音频捕获失败: {ex.Message}");
                 return;
             }
 
-            schedulerTask = Task.Run(() => SchedulerLoopAsync(cts.Token));
+            workerTask = Task.Run(() => SerialRollingLoopAsync(cts.Token));
         }
 
         public void Stop()
@@ -80,7 +97,6 @@ namespace LiveCaptionsTranslator.apis
             if (!isRunning)
                 return;
             isRunning = false;
-
             try { cts?.Cancel(); } catch { }
             try
             {
@@ -93,19 +109,12 @@ namespace LiveCaptionsTranslator.apis
                 }
             }
             catch { }
-
-            lock (audioLock)
-            {
-                rawAudioQueue.Clear();
-                queuedBytes = 0;
-            }
         }
 
         public void Dispose()
         {
             Stop();
             cts?.Dispose();
-            inflightSemaphore.Dispose();
         }
 
         private void OnAudioDataAvailable(object? sender, WaveInEventArgs e)
@@ -113,25 +122,53 @@ namespace LiveCaptionsTranslator.apis
             if (!isRunning || Translator.LogOnlyFlag || e.BytesRecorded <= 0)
                 return;
 
-            byte[] copy = new byte[e.BytesRecorded];
-            Buffer.BlockCopy(e.Buffer, 0, copy, 0, e.BytesRecorded);
-
             lock (audioLock)
             {
-                rawAudioQueue.Enqueue(copy);
-                queuedBytes += copy.Length;
-                // Safety cap (~25s) to prevent unbounded memory growth if paused/stalled
-                long maxCap = (captureFormat?.AverageBytesPerSecond ?? 384000) * 25L;
-                while (queuedBytes > maxCap && rawAudioQueue.Count > 1)
+                if (rollingRing.Length == 0) return;
+
+                int srcOff = 0;
+                int rem = e.BytesRecorded;
+                while (rem > 0)
                 {
-                    queuedBytes -= rawAudioQueue.Dequeue().Length;
+                    int chunk = Math.Min(rem, rollingRing.Length - ringWritePos);
+                    Buffer.BlockCopy(e.Buffer, srcOff, rollingRing, ringWritePos, chunk);
+                    ringWritePos = (ringWritePos + chunk) % rollingRing.Length;
+                    srcOff += chunk;
+                    rem -= chunk;
                 }
+
+                ringFilled = Math.Min(rollingRing.Length, ringFilled + e.BytesRecorded);
+                newBytesSinceLastCall += e.BytesRecorded;
             }
         }
 
-        private async Task SchedulerLoopAsync(CancellationToken token)
+        private byte[] SnapshotRollingWindow(out long freshBytes)
         {
-            byte[] overlapBytes = Array.Empty<byte>();
+            lock (audioLock)
+            {
+                freshBytes = newBytesSinceLastCall;
+                newBytesSinceLastCall = 0;
+
+                if (ringFilled == 0 || rollingRing.Length == 0)
+                    return Array.Empty<byte>();
+
+                byte[] result = new byte[ringFilled];
+                if (ringFilled < rollingRing.Length)
+                {
+                    Buffer.BlockCopy(rollingRing, 0, result, 0, ringFilled);
+                }
+                else
+                {
+                    int firstPart = rollingRing.Length - ringWritePos;
+                    Buffer.BlockCopy(rollingRing, ringWritePos, result, 0, firstPart);
+                    Buffer.BlockCopy(rollingRing, 0, result, firstPart, ringWritePos);
+                }
+                return result;
+            }
+        }
+
+        private async Task SerialRollingLoopAsync(CancellationToken token)
+        {
             var fmt = captureFormat ?? WaveFormat.CreateIeeeFloatWaveFormat(48000, 2);
             int bytesPerSec = Math.Max(1, fmt.AverageBytesPerSecond);
 
@@ -139,287 +176,212 @@ namespace LiveCaptionsTranslator.apis
             {
                 try
                 {
-                    await Task.Delay(180, token);
+                    await Task.Delay(150, token);
                     if (Translator.LogOnlyFlag)
                         continue;
 
                     var setting = Translator.Setting;
-                    if (setting == null || !setting.IsGeminiDirectMode)
+                    if (setting == null || !setting.UsesGeminiAudio)
                         continue;
 
-                    double chunkSec = Math.Clamp(setting.GeminiChunkSeconds, 2.0, 6.0);
-                    double overlapSec = Math.Min(1.2, chunkSec * 0.35);
-                    int needBytes = (int)(bytesPerSec * chunkSec);
+                    // In OcrAudioAuto mode, yield immediately whenever on-screen lyrics are active!
+                    if (setting.InputSource == "OcrAudioAuto" && Translator.ScreenOcrPipeline.HasRecentScreenText)
+                        continue;
 
-                    byte[]? freshPcm = null;
-                    lock (audioLock)
+                    double strideSec = Math.Clamp(setting.GeminiChunkSeconds, 1.2, 4.5);
+                    long neededNew = (long)(bytesPerSec * strideSec);
+
+                    long availableNew;
+                    lock (audioLock) { availableNew = newBytesSinceLastCall; }
+                    if (availableNew < neededNew)
+                        continue;
+
+                    byte[] windowPcm = SnapshotRollingWindow(out _);
+                    if (windowPcm.Length < bytesPerSec)
+                        continue;
+
+                    // Check RMS on the latest 2.5 seconds so we don't translate silence
+                    int tailLen = Math.Min(windowPcm.Length, bytesPerSec * 2 + bytesPerSec / 2);
+                    double rms = ComputeFloat32Rms(windowPcm, windowPcm.Length - tailLen, tailLen, fmt);
+                    if (rms < 0.0028)
+                        continue;
+
+                    string apiKey = GetGeminiApiKey();
+                    if (string.IsNullOrWhiteSpace(apiKey))
                     {
-                        if (queuedBytes >= needBytes)
-                        {
-                            using var ms = new MemoryStream(needBytes + 4096);
-                            while (rawAudioQueue.Count > 0 && ms.Length < needBytes)
-                            {
-                                var blk = rawAudioQueue.Dequeue();
-                                queuedBytes -= blk.Length;
-                                ms.Write(blk, 0, blk.Length);
-                            }
-                            freshPcm = ms.ToArray();
-                        }
+                        UpdateError("[ERROR] 请先在“接口配置 -> OpenAI”中填写你的 Gemini API Key");
+                        await Task.Delay(1000, token);
+                        continue;
                     }
 
-                    if (freshPcm == null || freshPcm.Length == 0)
+                    byte[] wavBytes = ConvertToClean16kWav(windowPcm, fmt, setting.GeminiVocalBoost);
+                    if (wavBytes.Length < 100)
                         continue;
 
-                    byte[] combined = new byte[overlapBytes.Length + freshPcm.Length];
-                    if (overlapBytes.Length > 0)
-                        Buffer.BlockCopy(overlapBytes, 0, combined, 0, overlapBytes.Length);
-                    Buffer.BlockCopy(freshPcm, 0, combined, overlapBytes.Length, freshPcm.Length);
-
-                    int keepOverlap = Math.Min(freshPcm.Length, (int)(bytesPerSec * overlapSec));
-                    keepOverlap -= keepOverlap % Math.Max(1, fmt.BlockAlign);
-                    overlapBytes = new byte[keepOverlap];
-                    if (keepOverlap > 0)
-                        Buffer.BlockCopy(freshPcm, freshPcm.Length - keepOverlap, overlapBytes, 0, keepOverlap);
-
-                    // Capture screen region immediately at end of chunk so lyrics align tightly with audio
-                    byte[]? jpegBytes = null;
-                    if (setting.InputSource == "GeminiAudioVision" && !string.IsNullOrWhiteSpace(setting.CaptureRegion))
-                    {
-                        jpegBytes = CaptureRegionJpeg(setting.CaptureRegion);
-                    }
-
-                    // Silence check (float32 RMS) — only skip true silence if no vision frame is attached
-                    double rms = ComputeFloat32Rms(combined, fmt);
-                    if (rms < 0.0028 && jpegBytes == null)
-                        continue;
-
-                    long seq = Interlocked.Increment(ref seqCounter);
-                    bool vocalBoost = setting.GeminiVocalBoost;
                     string model = string.IsNullOrWhiteSpace(setting.GeminiDirectModel)
-                        ? "gemini-helium"
+                        ? "gemini-3.6-flash"
                         : setting.GeminiDirectModel.Trim();
-                    string targetLang = setting.TargetLanguage;
 
-                    // Dispatch concurrently so API latency NEVER blocks audio slicing or drops audio!
-                    _ = Task.Run(() => ProcessChunkAsync(seq, combined, fmt, jpegBytes, vocalBoost, model, targetLang, token), token);
+                    var sw = Stopwatch.StartNew();
+                    var (confirmed, draftOrig, draftTrans) = await CallGeminiRollingAsync(
+                        apiKey, model, setting.TargetLanguage, wavBytes, token);
+                    sw.Stop();
+
+                    if (token.IsCancellationRequested || Translator.LogOnlyFlag)
+                        continue;
+
+                    // Double-check OCR didn't take over while request was in flight
+                    if (setting.InputSource == "OcrAudioAuto" && Translator.ScreenOcrPipeline.HasRecentScreenText)
+                        continue;
+
+                    var caption = Translator.Caption;
+                    if (caption == null)
+                        continue;
+
+                    string latencyBadge = setting.MainWindow.LatencyShow ? $"[{sw.ElapsedMilliseconds} ms]" : string.Empty;
+
+                    // 1. Commit only NEW, COMPLETE sentences to history & multi-line overlay feed
+                    foreach (var (orig, trans) in confirmed)
+                    {
+                        if (string.IsNullOrWhiteSpace(trans) || IsDuplicateCommitted(orig, trans))
+                            continue;
+
+                        MarkCommitted(orig, trans);
+                        string safeOrig = string.IsNullOrWhiteSpace(orig) ? "(Audio)" : orig;
+                        string loggedTrans = string.IsNullOrEmpty(latencyBadge) ? trans : $"{latencyBadge} {trans}";
+
+                        caption.OriginalCaption = safeOrig;
+                        caption.DisplayOriginalCaption = TextUtil.ShortenDisplaySentence(safeOrig, TextUtil.VERYLONG_THRESHOLD);
+                        caption.OverlayOriginalCaption = safeOrig;
+                        caption.TranslatedCaption = loggedTrans;
+                        caption.DisplayTranslatedCaption = TextUtil.ShortenDisplaySentence(loggedTrans, TextUtil.VERYLONG_THRESHOLD);
+                        caption.OverlayNoticePrefix = latencyBadge;
+                        caption.OverlayCurrentTranslation = trans;
+
+                        await Translator.Log(safeOrig, loggedTrans, isOverwrite: false, token);
+                        await Translator.AddContexts(token);
+                    }
+
+                    // 2. Update in-place subtle draft preview (never written to history!)
+                    if (!string.IsNullOrWhiteSpace(draftTrans) && !IsDuplicateCommitted(draftOrig, draftTrans))
+                    {
+                        caption.OverlayDraftOriginal = draftOrig;
+                        caption.OverlayDraftTranslation = draftTrans;
+                        caption.OverlayNoticePrefix = latencyBadge;
+                    }
+                    else if (confirmed.Count > 0)
+                    {
+                        caption.OverlayDraftOriginal = string.Empty;
+                        caption.OverlayDraftTranslation = string.Empty;
+                    }
                 }
                 catch (OperationCanceledException)
                 {
                     break;
                 }
-                catch (Exception)
+                catch (Exception ex)
                 {
-                    await Task.Delay(300, token);
+                    UpdateError($"[ERROR] Gemini Audio: {ex.Message}");
+                    await Task.Delay(500, token);
                 }
             }
         }
 
-        private async Task ProcessChunkAsync(
-            long seq,
-            byte[] rawPcm,
-            WaveFormat fmt,
-            byte[]? jpegBytes,
-            bool vocalBoost,
-            string model,
-            string targetLang,
-            CancellationToken token)
+        private bool IsDuplicateCommitted(string orig, string trans)
         {
-            await inflightSemaphore.WaitAsync(token);
-            try
+            string normOrig = Normalize(orig);
+            string normTrans = Normalize(trans);
+            foreach (var prev in recentCommittedNorms)
             {
-                string apiKey = GetGeminiApiKey();
-                if (string.IsNullOrWhiteSpace(apiKey))
-                {
-                    UpdateCaptionError("[ERROR] 请先在“接口配置 -> OpenAI”中填写你的 Gemini API Key");
-                    return;
-                }
-
-                byte[] wavBytes = ConvertToClean16kWav(rawPcm, fmt, vocalBoost);
-                if (wavBytes.Length < 100)
-                    return;
-
-                var sw = Stopwatch.StartNew();
-                var (origText, transText) = await CallGeminiMultimodalAsync(apiKey, model, targetLang, wavBytes, jpegBytes, token);
-                sw.Stop();
-
-                if (token.IsCancellationRequested || Translator.LogOnlyFlag)
-                    return;
-
-                if (string.IsNullOrWhiteSpace(transText) && string.IsNullOrWhiteSpace(origText))
-                    return;
-
-                bool shouldLog = false;
-                string finalOrig = origText;
-                string finalTrans = transText;
-
-                lock (stateLock)
-                {
-                    // Drop out-of-order late results
-                    if (seq < lastDisplayedSeq)
-                        return;
-                    lastDisplayedSeq = seq;
-
-                    // Deduplicate identical consecutive translations (e.g. static screen lyrics)
-                    if (!string.IsNullOrWhiteSpace(finalTrans) &&
-                        string.Equals(finalTrans, lastTranslatedText, StringComparison.Ordinal))
-                    {
-                        return;
-                    }
-
-                    lastOriginalText = finalOrig;
-                    lastTranslatedText = finalTrans;
-                    shouldLog = true;
-                }
-
-                if (!shouldLog)
-                    return;
-
-                string latencyPrefix = Translator.Setting?.MainWindow.LatencyShow == true
-                    ? $"[{sw.ElapsedMilliseconds,4} ms] "
-                    : string.Empty;
-                string decoratedTrans = latencyPrefix + finalTrans;
-
-                var caption = Translator.Caption;
-                if (caption != null)
-                {
-                    if (!string.IsNullOrWhiteSpace(finalOrig))
-                    {
-                        caption.OriginalCaption = finalOrig;
-                        caption.DisplayOriginalCaption = TextUtil.ShortenDisplaySentence(finalOrig, TextUtil.VERYLONG_THRESHOLD);
-                        caption.OverlayOriginalCaption = finalOrig;
-                    }
-
-                    caption.TranslatedCaption = decoratedTrans;
-                    caption.DisplayTranslatedCaption = TextUtil.ShortenDisplaySentence(decoratedTrans, TextUtil.VERYLONG_THRESHOLD);
-                    caption.OverlayNoticePrefix = latencyPrefix.Trim();
-                    caption.OverlayCurrentTranslation = finalTrans;
-                }
-
-                string sourceForLog = string.IsNullOrWhiteSpace(finalOrig) ? "(Audio/Screen)" : finalOrig;
-                bool isOverwrite = await Translator.IsOverwrite(sourceForLog, token);
-                if (!isOverwrite)
-                    await Translator.AddContexts(token);
-                await Translator.Log(sourceForLog, decoratedTrans, isOverwrite, token);
+                if (!string.IsNullOrEmpty(normOrig) && (prev == normOrig ||
+                    (normOrig.Length >= 4 && prev.Contains(normOrig, StringComparison.Ordinal)) ||
+                    (prev.Length >= 4 && normOrig.Contains(prev, StringComparison.Ordinal)) ||
+                    TextUtil.Similarity(prev, normOrig) >= 0.76))
+                    return true;
+                if (!string.IsNullOrEmpty(normTrans) && (prev == normTrans ||
+                    (normTrans.Length >= 4 && prev.Contains(normTrans, StringComparison.Ordinal)) ||
+                    (prev.Length >= 4 && normTrans.Contains(prev, StringComparison.Ordinal)) ||
+                    TextUtil.Similarity(prev, normTrans) >= 0.76))
+                    return true;
             }
-            catch (OperationCanceledException)
-            {
-            }
-            catch (Exception ex)
-            {
-                UpdateCaptionError($"[ERROR] Gemini Direct: {ex.Message}");
-            }
-            finally
-            {
-                inflightSemaphore.Release();
-            }
+            return false;
         }
 
-        private static void UpdateCaptionError(string errorText)
+        private void MarkCommitted(string orig, string trans)
         {
-            var caption = Translator.Caption;
-            if (caption == null) return;
-            caption.TranslatedCaption = errorText;
-            caption.DisplayTranslatedCaption = errorText;
-            caption.OverlayNoticePrefix = string.Empty;
-            caption.OverlayCurrentTranslation = errorText;
+            string no = Normalize(orig);
+            string nt = Normalize(trans);
+            if (!string.IsNullOrEmpty(no)) recentCommittedNorms.AddLast(no);
+            if (!string.IsNullOrEmpty(nt)) recentCommittedNorms.AddLast(nt);
+            while (recentCommittedNorms.Count > MaxRecentNorms)
+                recentCommittedNorms.RemoveFirst();
         }
 
-        private async Task<(string orig, string trans)> CallGeminiMultimodalAsync(
-            string apiKey,
-            string model,
-            string targetLang,
-            byte[] wavBytes,
-            byte[]? jpegBytes,
-            CancellationToken token)
+        private static string Normalize(string s) =>
+            string.IsNullOrWhiteSpace(s) ? "" : Regex.Replace(s, @"[\s。、，,\.！!？\?・♪♫「」『』""']+", "");
+
+        private async Task<(List<(string orig, string trans)> confirmed, string draftOrig, string draftTrans)>
+            CallGeminiRollingAsync(string apiKey, string model, string targetLang, byte[] wavBytes, CancellationToken token)
         {
             string url = $"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent";
 
             var ctxLines = new List<string>();
-            if (Translator.Setting?.ContextAware == true && Translator.Caption != null)
+            if (Translator.Caption != null)
             {
-                foreach (var entry in Translator.Caption.AwareContexts)
+                foreach (var entry in Translator.Caption.GetPreviousContexts(3))
                 {
                     if (string.IsNullOrWhiteSpace(entry.TranslatedText) ||
                         entry.TranslatedText.Contains("[ERROR]") ||
                         entry.TranslatedText.Contains("[WARNING]"))
                         continue;
                     string cleanZh = RegexPatterns.NoticePrefix().Replace(entry.TranslatedText, "").Trim();
-                    ctxLines.Add($"- 原文: {entry.SourceText} | 译文: {cleanZh}");
+                    ctxLines.Add($"- {entry.SourceText} => {cleanZh}");
                 }
             }
-            string ctxBlock = ctxLines.Count > 0 ? string.Join("\n", ctxLines) : "（无）";
+            string ctxBlock = ctxLines.Count > 0 ? string.Join("\n", ctxLines) : "(无)";
 
-            bool hasVision = jpegBytes != null && jpegBytes.Length > 0;
-            string systemInstruction = hasVision
-                ? $"你是顶级实时电视直播与演唱会（如 NHK 红白歌合战）音画同传译员。目标语言：{targetLang}。\n" +
-                  "每次我会提供：1) 刚刚 3~5 秒的直播音频；2) 同一时刻画面歌词/字幕区域的截图；3) 最近 1~2 句上下文。\n" +
-                  "请严格遵守：\n" +
-                  "1. 如果画面截图里出现清晰的官方歌词或日文字幕（テロップ），【必须以画面上的文字为准】作为最高可信度依据，结合音频判断正在唱/新出现的那一句，避免听错同音词。\n" +
-                  "2. 如果画面里没有文字（如主持人串场、嘉宾聊天、即兴互动），则直接从音频中精准辨听人声。\n" +
-                  "3. 只输出【新出现】的句子，不要重复上一句已经完整翻译过的内容；但如果当前句子还在推进或有新半句，请正常输出。\n" +
-                  "4. 将原文自然、信达雅地翻译为目标语言。只有在确认纯静音/纯间奏无人声且画面也无新歌词时，才返回空字符串。\n" +
-                  "严格只输出 JSON：{\"orig\":\"...\",\"trans\":\"...\"}"
-                : $"你是顶级实时日语歌曲与直播同声传译员（擅长强伴奏现场演唱与综艺对话）。目标语言：{targetLang}。\n" +
-                  "每次我会提供一段 3~5 秒的直播音频以及最近 1~2 句上下文。\n" +
-                  "请严格遵守：\n" +
-                  "1. 仔细从背景伴奏中提取主唱人声或主持人说话，结合歌曲语境和上下文修正同音词。\n" +
-                  "2. 只输出本段中【新出现】的日语原文和自然流畅的中文译文，避免机械重复上一句已翻完的内容。\n" +
-                  "3. 只要听到了人声/歌声就请翻译出来；只有纯静音或纯无词伴奏时才返回空字符串。\n" +
-                  "严格只输出 JSON：{\"orig\":\"...\",\"trans\":\"...\"}";
+            string sysPrompt =
+                $"你是顶级日语直播与演唱会同声传译员。目标语言：{targetLang}。\n" +
+                "我会持续发给你一段【最近 6 秒的连续滚动音频】以及【已经输出锁定在屏幕上的历史完整句子】。\n" +
+                "请严格遵守以下规则，彻底避免重复和碎片断句：\n" +
+                "1. 先对照「已锁定历史句子」，跳过音频前半段里已经输出过的内容，绝对不要把历史句子的尾巴重复翻译！\n" +
+                "2. 对于音频中新出现且【语义完整闭合】的句子（听完了完整主谓宾/完整乐句），放进 confirmed 数组，每项包含完整的日语原文 orig 和流畅自然的简体中文 trans（绝不混入日文假名）。\n" +
+                "3. 如果音频最末尾还有一句【正在唱/说到一半还没说完的半句】，不要硬猜结尾，也不要放进 confirmed，只放进 draft_orig / draft_trans（若没听清或无半句则留空）。\n" +
+                "4. 若本段全是静音/纯伴奏或全是已输出过的旧内容，confirmed 返回空数组，draft 返回空字符串。\n" +
+                "严格只输出 JSON：{\"confirmed\":[{\"orig\":\"...\",\"trans\":\"...\"}],\"draft_orig\":\"\",\"draft_trans\":\"\"}";
 
-            var parts = new List<object>
-            {
-                new { text = $"最近已显示的上下文：\n{ctxBlock}\n\n请根据本次音频{(hasVision ? "与画面歌词截图" : "")}输出 JSON：" },
-                new
-                {
-                    inlineData = new
-                    {
-                        mimeType = "audio/wav",
-                        data = Convert.ToBase64String(wavBytes)
-                    }
-                }
-            };
-
-            if (hasVision)
-            {
-                parts.Add(new
-                {
-                    inlineData = new
-                    {
-                        mimeType = "image/jpeg",
-                        data = Convert.ToBase64String(jpegBytes!)
-                    }
-                });
-            }
-
-            // Pick fastest supported thinking level per model
             string thinkingLevel = model.Contains("3.8", StringComparison.OrdinalIgnoreCase) ? "low" : "minimal";
-            object generationConfig = model.Contains("2.5-flash-lite", StringComparison.OrdinalIgnoreCase)
-                ? new
-                {
-                    temperature = 0.1,
-                    maxOutputTokens = 240,
-                    responseMimeType = "application/json"
-                }
+            object genConfig = model.Contains("2.5-flash-lite", StringComparison.OrdinalIgnoreCase)
+                ? new { temperature = 0.1, maxOutputTokens = 320, responseMimeType = "application/json" }
                 : new
                 {
                     temperature = 0.1,
-                    maxOutputTokens = 240,
+                    maxOutputTokens = 320,
                     responseMimeType = "application/json",
                     thinkingConfig = new { thinkingLevel }
                 };
 
             var payload = new
             {
-                systemInstruction = new { parts = new[] { new { text = systemInstruction } } },
-                contents = new[] { new { role = "user", parts } },
-                generationConfig
+                systemInstruction = new { parts = new[] { new { text = sysPrompt } } },
+                contents = new[]
+                {
+                    new
+                    {
+                        role = "user",
+                        parts = new object[]
+                        {
+                            new { text = $"已经锁定在屏幕上的历史句子（请勿重复）：\n{ctxBlock}\n\n请根据下面 6 秒滚动音频输出 JSON：" },
+                            new { inlineData = new { mimeType = "audio/wav", data = Convert.ToBase64String(wavBytes) } }
+                        }
+                    }
+                },
+                generationConfig = genConfig
             };
 
-            string jsonPayload = JsonSerializer.Serialize(payload);
             using var req = new HttpRequestMessage(HttpMethod.Post, url)
             {
-                Content = new StringContent(jsonPayload, Encoding.UTF8, "application/json")
+                Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json")
             };
             req.Headers.Add("x-goog-api-key", apiKey);
 
@@ -427,17 +389,16 @@ namespace LiveCaptionsTranslator.apis
             string body = await resp.Content.ReadAsStringAsync(token);
             if (!resp.IsSuccessStatusCode)
             {
-                string snippet = body.Length > 150 ? body.Substring(0, 150) : body;
+                string snippet = body.Length > 140 ? body.Substring(0, 140) : body;
                 throw new Exception($"HTTP {(int)resp.StatusCode} - {snippet}");
             }
 
             using var doc = JsonDocument.Parse(body);
             if (!doc.RootElement.TryGetProperty("candidates", out var cands) || cands.GetArrayLength() == 0)
-                return (string.Empty, string.Empty);
+                return (new(), "", "");
 
-            var respParts = cands[0].GetProperty("content").GetProperty("parts");
             var sb = new StringBuilder();
-            foreach (var p in respParts.EnumerateArray())
+            foreach (var p in cands[0].GetProperty("content").GetProperty("parts").EnumerateArray())
             {
                 if (p.TryGetProperty("text", out var t))
                     sb.Append(t.GetString());
@@ -451,27 +412,37 @@ namespace LiveCaptionsTranslator.apis
                     raw = raw.Substring(4).Trim();
             }
 
+            var confirmed = new List<(string, string)>();
+            string draftOrig = "", draftTrans = "";
             try
             {
                 using var parsed = JsonDocument.Parse(raw);
-                string orig = parsed.RootElement.TryGetProperty("orig", out var oEl) ? (oEl.GetString() ?? "").Trim() : "";
-                string trans = parsed.RootElement.TryGetProperty("trans", out var trEl) ? (trEl.GetString() ?? "").Trim() : "";
-                return (orig, trans);
+                var root = parsed.RootElement;
+                if (root.TryGetProperty("confirmed", out var confEl) && confEl.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var item in confEl.EnumerateArray())
+                    {
+                        string o = item.TryGetProperty("orig", out var oe) ? (oe.GetString() ?? "").Trim() : "";
+                        string tr = item.TryGetProperty("trans", out var te) ? (te.GetString() ?? "").Trim() : "";
+                        if (!string.IsNullOrWhiteSpace(tr))
+                            confirmed.Add((o, tr));
+                    }
+                }
+                if (root.TryGetProperty("draft_orig", out var doEl))
+                    draftOrig = (doEl.GetString() ?? "").Trim();
+                if (root.TryGetProperty("draft_trans", out var dtEl))
+                    draftTrans = (dtEl.GetString() ?? "").Trim();
             }
-            catch
-            {
-                return (string.Empty, raw);
-            }
+            catch { }
+
+            return (confirmed, draftOrig, draftTrans);
         }
 
         private byte[] ConvertToClean16kWav(byte[] rawPcm, WaveFormat fmt, bool vocalBoost)
         {
             if (!string.IsNullOrEmpty(resolvedFfmpeg) && fmt.Encoding == WaveFormatEncoding.IeeeFloat)
             {
-                try
-                {
-                    return ConvertWithFfmpeg(resolvedFfmpeg, rawPcm, fmt.SampleRate, fmt.Channels, vocalBoost);
-                }
+                try { return ConvertWithFfmpeg(resolvedFfmpeg, rawPcm, fmt.SampleRate, fmt.Channels, vocalBoost); }
                 catch { }
             }
             return ConvertWithAntiAliasedFallback(rawPcm, fmt);
@@ -479,8 +450,6 @@ namespace LiveCaptionsTranslator.apis
 
         private static byte[] ConvertWithFfmpeg(string ffmpegPath, byte[] floatPcm, int sampleRate, int channels, bool vocalBoost)
         {
-            // Center-channel mono mix (0.5*L+0.5*R boosts center vocals vs wide stereo instruments)
-            // + SoXR anti-aliasing resampler to 16kHz + optional vocal band-pass filter (110Hz-7600Hz)
             string filter = vocalBoost
                 ? "aresample=16000:resampler=soxr,highpass=f=110,lowpass=f=7600"
                 : "aresample=16000:resampler=soxr";
@@ -496,9 +465,8 @@ namespace LiveCaptionsTranslator.apis
                 RedirectStandardError = true
             };
 
-            using var proc = Process.Start(psi) ?? throw new Exception("ffmpeg failed to start");
+            using var proc = Process.Start(psi) ?? throw new Exception("ffmpeg failed");
             using var outMs = new MemoryStream();
-
             var readTask = proc.StandardOutput.BaseStream.CopyToAsync(outMs);
             var errTask = proc.StandardError.ReadToEndAsync();
 
@@ -511,8 +479,7 @@ namespace LiveCaptionsTranslator.apis
             proc.WaitForExit(4000);
 
             if (proc.ExitCode != 0 || outMs.Length < 44)
-                throw new Exception("ffmpeg non-zero exit");
-
+                throw new Exception("ffmpeg error");
             return outMs.ToArray();
         }
 
@@ -521,35 +488,17 @@ namespace LiveCaptionsTranslator.apis
             int channels = Math.Max(1, fmt.Channels);
             int sampleRate = Math.Max(8000, fmt.SampleRate);
 
-            float[] mono;
-            if (fmt.Encoding == WaveFormatEncoding.IeeeFloat && fmt.BitsPerSample == 32)
+            int frameCount = rawPcm.Length / (4 * channels);
+            float[] mono = new float[frameCount];
+            for (int i = 0; i < frameCount; i++)
             {
-                int frameCount = rawPcm.Length / (4 * channels);
-                mono = new float[frameCount];
-                for (int i = 0; i < frameCount; i++)
-                {
-                    float sum = 0f;
-                    int offset = i * 4 * channels;
-                    for (int c = 0; c < channels; c++)
-                        sum += BitConverter.ToSingle(rawPcm, offset + c * 4);
-                    mono[i] = sum / channels;
-                }
-            }
-            else
-            {
-                int frameCount = rawPcm.Length / (2 * channels);
-                mono = new float[frameCount];
-                for (int i = 0; i < frameCount; i++)
-                {
-                    float sum = 0f;
-                    int offset = i * 2 * channels;
-                    for (int c = 0; c < channels; c++)
-                        sum += BitConverter.ToInt16(rawPcm, offset + c * 2) / 32768f;
-                    mono[i] = sum / channels;
-                }
+                float sum = 0f;
+                int offset = i * 4 * channels;
+                for (int c = 0; c < channels; c++)
+                    sum += BitConverter.ToSingle(rawPcm, offset + c * 4);
+                mono[i] = sum / channels;
             }
 
-            // Simple moving-average low-pass anti-aliasing filter before decimation to 16kHz
             double ratio = sampleRate / 16000.0;
             int outLen = Math.Max(1, (int)(mono.Length / ratio));
             int tapHalf = Math.Max(1, (int)Math.Round(ratio));
@@ -561,10 +510,8 @@ namespace LiveCaptionsTranslator.apis
                 int start = Math.Max(0, center - tapHalf);
                 int end = Math.Min(mono.Length - 1, center + tapHalf);
                 float acc = 0f;
-                for (int k = start; k <= end; k++)
-                    acc += mono[k];
-                float avg = acc / (end - start + 1);
-                pcm16[i] = (short)Math.Clamp((int)(avg * 32767f), short.MinValue, short.MaxValue);
+                for (int k = start; k <= end; k++) acc += mono[k];
+                pcm16[i] = (short)Math.Clamp((int)(acc / (end - start + 1) * 32767f), short.MinValue, short.MaxValue);
             }
 
             using var ms = new MemoryStream(44 + pcm16.Length * 2);
@@ -576,73 +523,20 @@ namespace LiveCaptionsTranslator.apis
             return ms.ToArray();
         }
 
-        private static double ComputeFloat32Rms(byte[] pcm, WaveFormat fmt)
+        private static double ComputeFloat32Rms(byte[] pcm, int offset, int length, WaveFormat fmt)
         {
-            if (fmt.Encoding != WaveFormatEncoding.IeeeFloat || pcm.Length < 4)
-                return 0.05;
-            int totalSamples = pcm.Length / 4;
-            int step = Math.Max(1, totalSamples / 1500);
+            if (fmt.Encoding != WaveFormatEncoding.IeeeFloat || length < 4) return 0.05;
+            int totalSamples = length / 4;
+            int step = Math.Max(1, totalSamples / 1000);
             double sumSq = 0;
             int count = 0;
             for (int i = 0; i < totalSamples; i += step)
             {
-                float v = BitConverter.ToSingle(pcm, i * 4);
+                float v = BitConverter.ToSingle(pcm, offset + i * 4);
                 sumSq += v * v;
                 count++;
             }
             return count > 0 ? Math.Sqrt(sumSq / count) : 0;
-        }
-
-        private static byte[]? CaptureRegionJpeg(string regionStr)
-        {
-            try
-            {
-                var parts = regionStr.Split(',');
-                if (parts.Length != 4) return null;
-                int x = int.Parse(parts[0].Trim());
-                int y = int.Parse(parts[1].Trim());
-                int w = int.Parse(parts[2].Trim());
-                int h = int.Parse(parts[3].Trim());
-                if (w < 20 || h < 20) return null;
-
-                using var bmp = new Bitmap(w, h, PixelFormat.Format24bppRgb);
-                using (var g = Graphics.FromImage(bmp))
-                {
-                    g.CopyFromScreen(x, y, 0, 0, new Size(w, h), CopyPixelOperation.SourceCopy);
-                }
-
-                // Scale down if wider than 960px to keep token usage & upload fast while preserving sharp text
-                Bitmap finalBmp = bmp;
-                Bitmap? resized = null;
-                if (w > 960)
-                {
-                    int nw = 960;
-                    int nh = Math.Max(20, (int)Math.Round(h * (960.0 / w)));
-                    resized = new Bitmap(nw, nh, PixelFormat.Format24bppRgb);
-                    using var rg = Graphics.FromImage(resized);
-                    rg.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
-                    rg.DrawImage(bmp, 0, 0, nw, nh);
-                    finalBmp = resized;
-                }
-
-                try
-                {
-                    using var ms = new MemoryStream();
-                    var jpegCodec = ImageCodecInfo.GetImageEncoders().First(c => c.FormatID == ImageFormat.Jpeg.Guid);
-                    using var ep = new EncoderParameters(1);
-                    ep.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 78L);
-                    finalBmp.Save(ms, jpegCodec, ep);
-                    return ms.ToArray();
-                }
-                finally
-                {
-                    resized?.Dispose();
-                }
-            }
-            catch
-            {
-                return null;
-            }
         }
 
         private static string GetGeminiApiKey()
@@ -658,24 +552,28 @@ namespace LiveCaptionsTranslator.apis
             {
                 try
                 {
-                    if (cand != "ffmpeg" && !File.Exists(cand))
-                        continue;
+                    if (cand != "ffmpeg" && !File.Exists(cand)) continue;
                     var psi = new ProcessStartInfo
                     {
-                        FileName = cand,
-                        Arguments = "-version",
-                        UseShellExecute = false,
-                        CreateNoWindow = true,
-                        RedirectStandardOutput = true,
-                        RedirectStandardError = true
+                        FileName = cand, Arguments = "-version",
+                        UseShellExecute = false, CreateNoWindow = true,
+                        RedirectStandardOutput = true, RedirectStandardError = true
                     };
                     using var p = Process.Start(psi);
-                    if (p != null && p.WaitForExit(2000) && p.ExitCode == 0)
-                        return cand;
+                    if (p != null && p.WaitForExit(2000) && p.ExitCode == 0) return cand;
                 }
                 catch { }
             }
             return null;
+        }
+
+        private static void UpdateError(string msg)
+        {
+            var c = Translator.Caption;
+            if (c == null) return;
+            c.DisplayTranslatedCaption = msg;
+            c.OverlayCurrentTranslation = msg;
+            c.OverlayNoticePrefix = string.Empty;
         }
     }
 }

@@ -36,14 +36,15 @@
                     </StackPanel>
                     <ComboBox
                         x:Name="InputSourceBox"
-                        Width="210"
+                        Width="255"
                         Height="30"
                         Padding="10,4,10,7"
                         FontSize="13"
                         SelectionChanged="InputSourceBox_SelectionChanged">
-                        <ComboBoxItem Content="{DynamicResource Set_Src_LiveCaptions}" Tag="LiveCaptions" />
+                        <ComboBoxItem Content="{DynamicResource Set_Src_OcrAudioAuto}" Tag="OcrAudioAuto" />
+                        <ComboBoxItem Content="{DynamicResource Set_Src_ScreenOcrOnly}" Tag="ScreenOcrOnly" />
                         <ComboBoxItem Content="{DynamicResource Set_Src_GeminiAudio}" Tag="GeminiAudio" />
-                        <ComboBoxItem Content="{DynamicResource Set_Src_GeminiAudioVision}" Tag="GeminiAudioVision" />
+                        <ComboBoxItem Content="{DynamicResource Set_Src_LiveCaptions}" Tag="LiveCaptions" />
                     </ComboBox>
                 </StackPanel>
 
@@ -115,11 +116,11 @@
                 CornerRadius="6"
                 Visibility="Collapsed">
                 <WrapPanel Orientation="Horizontal">
-                    <StackPanel Margin="5,0,12,4" Orientation="Vertical">
+                    <StackPanel x:Name="AudioModelPanel" Margin="5,0,12,4" Orientation="Vertical">
                         <TextBlock Margin="2.5,0,0,5" Text="{DynamicResource Set_GeminiModel}" />
                         <ComboBox
                             x:Name="GeminiModelBox"
-                            Width="180"
+                            Width="175"
                             Height="30"
                             Padding="10,4,10,7"
                             FontSize="13"
@@ -135,27 +136,27 @@
                         </ComboBox>
                     </StackPanel>
 
-                    <StackPanel Margin="5,0,12,4" Orientation="Vertical">
+                    <StackPanel x:Name="AudioChunkPanel" Margin="5,0,12,4" Orientation="Vertical">
                         <TextBlock Margin="2.5,0,0,5" Text="{DynamicResource Set_ChunkSec}" />
                         <ui:NumberBox
-                            Width="115"
+                            Width="110"
                             Height="30"
                             Padding="10,4,10,7"
                             AcceptsExpression="False"
                             ClearButtonEnabled="False"
                             FontSize="13"
-                            LargeChange="1"
-                            Maximum="6"
-                            Minimum="2"
-                            SmallChange="0.5"
+                            LargeChange="0.5"
+                            Maximum="4.5"
+                            Minimum="1.2"
+                            SmallChange="0.3"
                             SpinButtonPlacementMode="Inline"
                             Value="{Binding GeminiChunkSeconds, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
                     </StackPanel>
 
-                    <StackPanel Margin="5,0,12,4" Orientation="Vertical">
+                    <StackPanel x:Name="AudioVocalPanel" Margin="5,0,12,4" Orientation="Vertical">
                         <TextBlock Margin="2.5,0,0,5" Text="{DynamicResource Set_VocalBoost}" />
                         <ui:ToggleSwitch
-                            Width="95"
+                            Width="88"
                             Height="30"
                             Padding="8,4,8,7"
                             IsChecked="{Binding GeminiVocalBoost, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"

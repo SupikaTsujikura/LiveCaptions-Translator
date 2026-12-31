@@ -92,15 +92,19 @@ namespace LiveCaptionsTranslator
 
         private void UpdateModePanelsVisibility()
         {
-            bool isGemini = Translator.Setting?.IsGeminiDirectMode == true;
-            bool isVision = string.Equals(Translator.Setting?.InputSource, "GeminiAudioVision", StringComparison.OrdinalIgnoreCase);
+            bool isEnhanced = Translator.Setting?.IsEnhancedDirectMode == true;
+            bool usesOcr = Translator.Setting?.UsesScreenOcr == true;
+            bool usesAudio = Translator.Setting?.UsesGeminiAudio == true;
 
-            GeminiDirectPanel.Visibility = isGemini ? Visibility.Visible : Visibility.Collapsed;
-            ScreenRegionPanel.Visibility = isVision ? Visibility.Visible : Visibility.Collapsed;
+            GeminiDirectPanel.Visibility = isEnhanced ? Visibility.Visible : Visibility.Collapsed;
+            ScreenRegionPanel.Visibility = usesOcr ? Visibility.Visible : Visibility.Collapsed;
+            AudioModelPanel.Visibility = usesAudio ? Visibility.Visible : Visibility.Collapsed;
+            AudioChunkPanel.Visibility = usesAudio ? Visibility.Visible : Visibility.Collapsed;
+            AudioVocalPanel.Visibility = usesAudio ? Visibility.Visible : Visibility.Collapsed;
 
-            LiveCaptionsControlPanel.Visibility = isGemini ? Visibility.Collapsed : Visibility.Visible;
-            TranslateApiPanel.Visibility = isGemini ? Visibility.Collapsed : Visibility.Visible;
-            ApiIntervalPanel.Visibility = isGemini ? Visibility.Collapsed : Visibility.Visible;
+            LiveCaptionsControlPanel.Visibility = isEnhanced ? Visibility.Collapsed : Visibility.Visible;
+            TranslateApiPanel.Visibility = isEnhanced ? Visibility.Collapsed : Visibility.Visible;
+            ApiIntervalPanel.Visibility = isEnhanced ? Visibility.Collapsed : Visibility.Visible;
         }
 
         private void GeminiModelBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -128,6 +132,7 @@ namespace LiveCaptionsTranslator
                 if (selector.ShowDialog() == true && !string.IsNullOrWhiteSpace(selector.SelectedRegion))
                 {
                     Translator.Setting.CaptureRegion = selector.SelectedRegion;
+                    Translator.ScreenOcrPipeline.ClearCache();
                 }
             }
             finally
@@ -234,8 +239,7 @@ namespace LiveCaptionsTranslator
         {
             if (Translator.Setting.DisplaySentences > Translator.Setting.NumContexts)
                 Translator.Setting.NumContexts = Translator.Setting.DisplaySentences;
-            Translator.Caption.OnPropertyChanged("DisplayLogCards");
-            Translator.Caption.OnPropertyChanged("OverlayPreviousTranslation");
+            Translator.Caption.NotifyBilingualLinesChanged();
         }
 
         private void InputSourceInfo_MouseEnter(object sender, MouseEventArgs e) => InputSourceInfoFlyout.Show();
