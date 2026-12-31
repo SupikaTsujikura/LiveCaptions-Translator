@@ -13,6 +13,7 @@ namespace LiveCaptionsTranslator
     public partial class SettingPage : Page
     {
         private static SettingWindow? SettingWindow;
+        private bool isInitializing = true;
 
         public SettingPage()
         {
@@ -22,14 +23,159 @@ namespace LiveCaptionsTranslator
 
             Loaded += (s, e) =>
             {
-                (App.Current.MainWindow as MainWindow)?.AutoHeightAdjust(maxHeight: (int)App.Current.MainWindow.MinHeight);
+                int targetHeight = Translator.Setting?.IsGeminiDirectMode == true ? 290 : 225;
+                (App.Current.MainWindow as MainWindow)?.AutoHeightAdjust(minHeight: targetHeight, maxHeight: targetHeight);
                 CheckForFirstUse();
+                RefreshRegionStatus();
+                UpdateLiveCaptionsButtonLabel();
             };
 
             TranslateAPIBox.ItemsSource = Translator.Setting?.Configs.Keys;
-            TranslateAPIBox.SelectedIndex = 0;
+            if (!string.IsNullOrEmpty(Translator.Setting?.ApiName))
+                TranslateAPIBox.SelectedItem = Translator.Setting.ApiName;
+            else
+                TranslateAPIBox.SelectedIndex = 0;
+
+            SelectComboByTag(UiLanguageBox, Translator.Setting?.UiLanguage ?? "zh-CN");
+            SelectComboByTag(InputSourceBox, Translator.Setting?.InputSource ?? "LiveCaptions");
+            GeminiModelBox.Text = Translator.Setting?.GeminiDirectModel ?? "gemini-3.6-flash";
 
             LoadAPISetting();
+            UpdateModePanelsVisibility();
+            RefreshRegionStatus();
+            isInitializing = false;
+        }
+
+        private static void SelectComboByTag(ComboBox box, string tag)
+        {
+            foreach (var item in box.Items)
+            {
+                if (item is ComboBoxItem cbi &&
+                    string.Equals(cbi.Tag as string, tag, StringComparison.OrdinalIgnoreCase))
+                {
+                    box.SelectedItem = cbi;
+                    return;
+                }
+            }
+            if (box.Items.Count > 0)
+                box.SelectedIndex = 0;
+        }
+
+        private void UiLanguageBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (isInitializing)
+                return;
+            if (UiLanguageBox.SelectedItem is ComboBoxItem cbi && cbi.Tag is string lang)
+            {
+                Translator.Setting.UiLanguage = lang;
+                LocalizationManager.ApplyLanguage(lang);
+                RefreshRegionStatus();
+                UpdateLiveCaptionsButtonLabel();
+            }
+        }
+
+        private void InputSourceBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (isInitializing)
+                return;
+            if (InputSourceBox.SelectedItem is ComboBoxItem cbi && cbi.Tag is string mode)
+            {
+                Translator.Setting.InputSource = mode;
+                Translator.ApplyInputSourceMode();
+                UpdateModePanelsVisibility();
+                RefreshRegionStatus();
+
+                int targetHeight = Translator.Setting.IsGeminiDirectMode ? 290 : 225;
+                (App.Current.MainWindow as MainWindow)?.AutoHeightAdjust(minHeight: targetHeight, maxHeight: targetHeight);
+            }
+        }
+
+        private void UpdateModePanelsVisibility()
+        {
+            bool isGemini = Translator.Setting?.IsGeminiDirectMode == true;
+            bool isVision = string.Equals(Translator.Setting?.InputSource, "GeminiAudioVision", StringComparison.OrdinalIgnoreCase);
+
+            GeminiDirectPanel.Visibility = isGemini ? Visibility.Visible : Visibility.Collapsed;
+            ScreenRegionPanel.Visibility = isVision ? Visibility.Visible : Visibility.Collapsed;
+
+            LiveCaptionsControlPanel.Visibility = isGemini ? Visibility.Collapsed : Visibility.Visible;
+            TranslateApiPanel.Visibility = isGemini ? Visibility.Collapsed : Visibility.Visible;
+            ApiIntervalPanel.Visibility = isGemini ? Visibility.Collapsed : Visibility.Visible;
+        }
+
+        private void GeminiModelBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (isInitializing) return;
+            if (GeminiModelBox.SelectedItem is ComboBoxItem cbi && cbi.Content is string m)
+                Translator.Setting.GeminiDirectModel = m;
+        }
+
+        private void GeminiModelBox_LostFocus(object sender, RoutedEventArgs e)
+        {
+            if (!string.IsNullOrWhiteSpace(GeminiModelBox.Text))
+                Translator.Setting.GeminiDirectModel = GeminiModelBox.Text.Trim();
+        }
+
+        private void SelectRegionButton_Click(object sender, RoutedEventArgs e)
+        {
+            var mainWin = Application.Current.MainWindow;
+            bool wasVisible = mainWin != null && mainWin.IsVisible;
+            if (wasVisible) mainWin!.Hide();
+
+            try
+            {
+                var selector = new RegionSelectorWindow();
+                if (selector.ShowDialog() == true && !string.IsNullOrWhiteSpace(selector.SelectedRegion))
+                {
+                    Translator.Setting.CaptureRegion = selector.SelectedRegion;
+                }
+            }
+            finally
+            {
+                if (wasVisible) mainWin!.Show();
+                RefreshRegionStatus();
+            }
+        }
+
+        private void ClearRegionButton_Click(object sender, RoutedEventArgs e)
+        {
+            Translator.Setting.CaptureRegion = "";
+            RefreshRegionStatus();
+        }
+
+        private void RefreshRegionStatus()
+        {
+            string region = Translator.Setting?.CaptureRegion ?? "";
+            if (string.IsNullOrWhiteSpace(region))
+            {
+                RegionStatusText.Text = LocalizationManager.Get("Set_RegionNotSet", "Not selected");
+            }
+            else
+            {
+                var p = region.Split(',');
+                string sizeStr = p.Length == 4 ? $"{p[2]}×{p[3]}" : region;
+                RegionStatusText.Text = $"{LocalizationManager.Get("Set_RegionSelected", "Selected")} ({sizeStr})";
+            }
+        }
+
+        private void UpdateLiveCaptionsButtonLabel()
+        {
+            if (Translator.Window == null)
+            {
+                ButtonText.Text = LocalizationManager.Get("Set_Show", "Show");
+                return;
+            }
+            try
+            {
+                bool isHide = Translator.Window.Current.BoundingRectangle == Rect.Empty;
+                ButtonText.Text = isHide
+                    ? LocalizationManager.Get("Set_Show", "Show")
+                    : LocalizationManager.Get("Set_Hide", "Hide");
+            }
+            catch
+            {
+                ButtonText.Text = LocalizationManager.Get("Set_Show", "Show");
+            }
         }
 
         private void LiveCaptionsButton_click(object sender, RoutedEventArgs e)
@@ -37,19 +183,16 @@ namespace LiveCaptionsTranslator
             if (Translator.Window == null)
                 return;
 
-            var button = sender as Wpf.Ui.Controls.Button;
-            var text = ButtonText.Text;
-
             bool isHide = Translator.Window.Current.BoundingRectangle == Rect.Empty;
             if (isHide)
             {
                 LiveCaptionsHandler.RestoreLiveCaptions(Translator.Window);
-                ButtonText.Text = "Hide";
+                ButtonText.Text = LocalizationManager.Get("Set_Hide", "Hide");
             }
             else
             {
                 LiveCaptionsHandler.HideLiveCaptions(Translator.Window);
-                ButtonText.Text = "Show";
+                ButtonText.Text = LocalizationManager.Get("Set_Show", "Show");
             }
         }
 
@@ -95,70 +238,31 @@ namespace LiveCaptionsTranslator
             Translator.Caption.OnPropertyChanged("OverlayPreviousTranslation");
         }
 
-        private void LiveCaptionsInfo_MouseEnter(object sender, MouseEventArgs e)
-        {
-            LiveCaptionsInfoFlyout.Show();
-        }
+        private void InputSourceInfo_MouseEnter(object sender, MouseEventArgs e) => InputSourceInfoFlyout.Show();
+        private void InputSourceInfo_MouseLeave(object sender, MouseEventArgs e) => InputSourceInfoFlyout.Hide();
 
-        private void LiveCaptionsInfo_MouseLeave(object sender, MouseEventArgs e)
-        {
-            LiveCaptionsInfoFlyout.Hide();
-        }
+        private void LiveCaptionsInfo_MouseEnter(object sender, MouseEventArgs e) => LiveCaptionsInfoFlyout.Show();
+        private void LiveCaptionsInfo_MouseLeave(object sender, MouseEventArgs e) => LiveCaptionsInfoFlyout.Hide();
 
-        private void FrequencyInfo_MouseEnter(object sender, MouseEventArgs e)
-        {
-            FrequencyInfoFlyout.Show();
-        }
+        private void FrequencyInfo_MouseEnter(object sender, MouseEventArgs e) => FrequencyInfoFlyout.Show();
+        private void FrequencyInfo_MouseLeave(object sender, MouseEventArgs e) => FrequencyInfoFlyout.Hide();
 
-        private void FrequencyInfo_MouseLeave(object sender, MouseEventArgs e)
-        {
-            FrequencyInfoFlyout.Hide();
-        }
+        private void TranslateAPIInfo_MouseEnter(object sender, MouseEventArgs e) => TranslateAPIInfoFlyout.Show();
+        private void TranslateAPIInfo_MouseLeave(object sender, MouseEventArgs e) => TranslateAPIInfoFlyout.Hide();
 
-        private void TranslateAPIInfo_MouseEnter(object sender, MouseEventArgs e)
-        {
-            TranslateAPIInfoFlyout.Show();
-        }
+        private void TargetLangInfo_MouseEnter(object sender, MouseEventArgs e) => TargetLangInfoFlyout.Show();
+        private void TargetLangInfo_MouseLeave(object sender, MouseEventArgs e) => TargetLangInfoFlyout.Hide();
 
-        private void TranslateAPIInfo_MouseLeave(object sender, MouseEventArgs e)
-        {
-            TranslateAPIInfoFlyout.Hide();
-        }
+        private void CaptionLogMaxInfo_MouseEnter(object sender, MouseEventArgs e) => CaptionLogMaxInfoFlyout.Show();
+        private void CaptionLogMaxInfo_MouseLeave(object sender, MouseEventArgs e) => CaptionLogMaxInfoFlyout.Hide();
 
-        private void TargetLangInfo_MouseEnter(object sender, MouseEventArgs e)
-        {
-            TargetLangInfoFlyout.Show();
-        }
-
-        private void TargetLangInfo_MouseLeave(object sender, MouseEventArgs e)
-        {
-            TargetLangInfoFlyout.Hide();
-        }
-
-        private void CaptionLogMaxInfo_MouseEnter(object sender, MouseEventArgs e)
-        {
-            CaptionLogMaxInfoFlyout.Show();
-        }
-
-        private void CaptionLogMaxInfo_MouseLeave(object sender, MouseEventArgs e)
-        {
-            CaptionLogMaxInfoFlyout.Hide();
-        }
-
-        private void ContextAwareInfo_MouseEnter(object sender, MouseEventArgs e)
-        {
-            ContextAwareInfoFlyout.Show();
-        }
-
-        private void ContextAwareInfo_MouseLeave(object sender, MouseEventArgs e)
-        {
-            ContextAwareInfoFlyout.Hide();
-        }
+        private void ContextAwareInfo_MouseEnter(object sender, MouseEventArgs e) => ContextAwareInfoFlyout.Show();
+        private void ContextAwareInfo_MouseLeave(object sender, MouseEventArgs e) => ContextAwareInfoFlyout.Hide();
 
         private void CheckForFirstUse()
         {
             if (Translator.FirstUseFlag)
-                ButtonText.Text = "Hide";
+                ButtonText.Text = LocalizationManager.Get("Set_Hide", "Hide");
         }
 
         public void LoadAPISetting()
@@ -167,7 +271,6 @@ namespace LiveCaptionsTranslator
             var languagesProp = configType.GetProperty(
                 "SupportedLanguages", BindingFlags.Public | BindingFlags.Static);
 
-            // Traverse base classes to find `SupportedLanguages`
             while (configType != null && languagesProp == null)
             {
                 configType = configType.BaseType;
@@ -183,7 +286,7 @@ namespace LiveCaptionsTranslator
 
             string targetLang = Translator.Setting.TargetLanguage;
             if (!supportedLanguages.ContainsKey(targetLang))
-                supportedLanguages[targetLang] = targetLang;    // add custom language to supported languages
+                supportedLanguages[targetLang] = targetLang;
             TargetLangBox.SelectedItem = targetLang;
         }
     }

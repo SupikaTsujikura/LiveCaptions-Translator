@@ -26,6 +26,13 @@ namespace LiveCaptionsTranslator.models
         private string prompt;
         private string? ignoredUpdateVersion;
 
+        private string uiLanguage = "zh-CN";
+        private string inputSource = "LiveCaptions";
+        private string geminiDirectModel = "gemini-3.6-flash";
+        private double geminiChunkSeconds = 3.5;
+        private bool geminiVocalBoost = true;
+        private string captureRegion = "";
+
         private MainWindowState mainWindowState;
         private OverlayWindowState overlayWindowState;
         private Dictionary<string, string> windowBounds;
@@ -107,6 +114,66 @@ namespace LiveCaptionsTranslator.models
                 OnPropertyChanged("IgnoredUpdateVersion");
             }
         }
+
+        public string UiLanguage
+        {
+            get => uiLanguage;
+            set
+            {
+                uiLanguage = value;
+                OnPropertyChanged("UiLanguage");
+            }
+        }
+        public string InputSource
+        {
+            get => inputSource;
+            set
+            {
+                inputSource = value;
+                OnPropertyChanged("InputSource");
+            }
+        }
+        public string GeminiDirectModel
+        {
+            get => geminiDirectModel;
+            set
+            {
+                geminiDirectModel = value;
+                OnPropertyChanged("GeminiDirectModel");
+            }
+        }
+        public double GeminiChunkSeconds
+        {
+            get => geminiChunkSeconds;
+            set
+            {
+                geminiChunkSeconds = value;
+                OnPropertyChanged("GeminiChunkSeconds");
+            }
+        }
+        public bool GeminiVocalBoost
+        {
+            get => geminiVocalBoost;
+            set
+            {
+                geminiVocalBoost = value;
+                OnPropertyChanged("GeminiVocalBoost");
+            }
+        }
+        public string CaptureRegion
+        {
+            get => captureRegion;
+            set
+            {
+                captureRegion = value;
+                OnPropertyChanged("CaptureRegion");
+            }
+        }
+
+        [JsonIgnore]
+        public bool IsGeminiDirectMode =>
+            string.Equals(inputSource, "GeminiAudio", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(inputSource, "GeminiAudioVision", StringComparison.OrdinalIgnoreCase);
 
         public MainWindowState MainWindow
         {

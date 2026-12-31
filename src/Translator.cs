@@ -18,6 +18,7 @@ namespace LiveCaptionsTranslator
 
         private static readonly ConcurrentQueue<string> pendingTextQueue = new();
         private static readonly TranslationTaskQueue translationTaskQueue = new();
+        private static readonly GeminiMultimodalPipeline geminiPipeline = new();
 
         public static AutomationElement? Window
         {
@@ -26,6 +27,7 @@ namespace LiveCaptionsTranslator
         }
         public static Caption? Caption => caption;
         public static Setting? Setting => setting;
+        public static GeminiMultimodalPipeline GeminiPipeline => geminiPipeline;
 
         public static bool LogOnlyFlag { get; set; } = false;
         public static bool FirstUseFlag { get; set; } = false;
@@ -34,15 +36,53 @@ namespace LiveCaptionsTranslator
 
         static Translator()
         {
-            window = LiveCaptionsHandler.LaunchLiveCaptions();
-            LiveCaptionsHandler.FixLiveCaptions(Window);
-            LiveCaptionsHandler.HideLiveCaptions(Window);
-
             if (!File.Exists(Path.Combine(Directory.GetCurrentDirectory(), models.Setting.FILENAME)))
                 FirstUseFlag = true;
 
             caption = Caption.GetInstance();
             setting = Setting.Load();
+
+            if (!setting.IsGeminiDirectMode)
+            {
+                EnsureLiveCaptionsStarted();
+            }
+        }
+
+        public static void EnsureLiveCaptionsStarted()
+        {
+            if (window != null)
+                return;
+            try
+            {
+                window = LiveCaptionsHandler.LaunchLiveCaptions();
+                LiveCaptionsHandler.FixLiveCaptions(window);
+                LiveCaptionsHandler.HideLiveCaptions(window);
+            }
+            catch
+            {
+                window = null;
+            }
+        }
+
+        public static void ApplyInputSourceMode()
+        {
+            if (Setting == null)
+                return;
+
+            if (Setting.IsGeminiDirectMode)
+            {
+                if (Window != null)
+                {
+                    try { LiveCaptionsHandler.HideLiveCaptions(Window); } catch { }
+                }
+                geminiPipeline.Start();
+            }
+            else
+            {
+                geminiPipeline.Stop();
+                if (Window == null)
+                    Task.Run(EnsureLiveCaptionsStarted);
+            }
         }
 
         public static void SyncLoop()
@@ -54,6 +94,12 @@ namespace LiveCaptionsTranslator
             {
                 try
                 {
+                    if (Setting?.IsGeminiDirectMode == true)
+                    {
+                        Thread.Sleep(250);
+                        continue;
+                    }
+
                     if (Window == null)
                     {
                         Thread.Sleep(1000);
@@ -185,6 +231,12 @@ namespace LiveCaptionsTranslator
             {
                 try
                 {
+                    if (Setting?.IsGeminiDirectMode == true)
+                    {
+                        await Task.Delay(250);
+                        continue;
+                    }
+
                     // Check LiveCaptions.exe still alive
                     if (Window == null)
                     {
@@ -234,9 +286,10 @@ namespace LiveCaptionsTranslator
                     if (LogOnlyFlag)
                     {
                         wasPaused = true;
+                        string pausedLabel = LocalizationManager.Get("Status_Paused", "[Paused]");
                         Caption.TranslatedCaption = string.Empty;
-                        Caption.DisplayTranslatedCaption = "[Paused]";
-                        Caption.OverlayNoticePrefix = "[Paused]";
+                        Caption.DisplayTranslatedCaption = pausedLabel;
+                        Caption.OverlayNoticePrefix = pausedLabel;
                         Caption.OverlayCurrentTranslation = string.Empty;
                     }
                     else
@@ -245,8 +298,14 @@ namespace LiveCaptionsTranslator
                         {
                             wasPaused = false;
                             Caption.OverlayNoticePrefix = string.Empty;
-                            if (Caption.DisplayTranslatedCaption == "[Paused]")
+                            if (Caption.DisplayTranslatedCaption == "[Paused]" || Caption.DisplayTranslatedCaption == "[已暂停]")
                                 Caption.DisplayTranslatedCaption = string.Empty;
+                        }
+
+                        if (Setting?.IsGeminiDirectMode == true)
+                        {
+                            Thread.Sleep(80);
+                            continue;
                         }
 
                         if (!string.IsNullOrEmpty(RegexPatterns.NoticePrefix().Replace(
