@@ -58,6 +58,7 @@ namespace LiveCaptionsTranslator
                 Translator.Setting.OverlayWindow.PropertyChanged += OverlayStyleChanged;
                 RefreshLayoutMode();
                 ApplyAllVisualStyles();
+                UpdateRegionButtonsState();
             };
             Unloaded += (s, e) =>
             {
@@ -68,6 +69,7 @@ namespace LiveCaptionsTranslator
 
             ApplyAllVisualStyles();
             RefreshLayoutMode();
+            UpdateRegionButtonsState();
         }
 
         private bool UseStackedMode => Translator.Setting?.IsEnhancedDirectMode == true;
@@ -78,6 +80,7 @@ namespace LiveCaptionsTranslator
             {
                 RefreshLayoutMode();
                 RenderStackedBilingualLines();
+                UpdateRegionButtonsState();
             }), DispatcherPriority.Background);
         }
 
@@ -400,7 +403,7 @@ namespace LiveCaptionsTranslator
             if (preset != null)
             {
                 string label = LocalizationManager.CurrentLanguage == "en-US" ? preset.NameEn : preset.NameZh;
-                CornerBadge.Text = label;
+                CornerBadge.SetCurrentValue(TextBlock.TextProperty, label);
             }
             ApplyAllVisualStyles();
         }
@@ -409,7 +412,7 @@ namespace LiveCaptionsTranslator
         {
             string next = OverlayStyleHelper.GetNextQuickFont(Translator.Setting.OverlayWindow.FontFamily);
             Translator.Setting.OverlayWindow.FontFamily = next;
-            CornerBadge.Text = next;
+            CornerBadge.SetCurrentValue(TextBlock.TextProperty, next);
             ApplyAllVisualStyles();
         }
 
@@ -486,6 +489,83 @@ namespace LiveCaptionsTranslator
             var extendedStyle = WindowsAPI.GetWindowLong(hwnd, WindowsAPI.GWL_EXSTYLE);
             WindowsAPI.SetWindowLong(hwnd, WindowsAPI.GWL_EXSTYLE, extendedStyle | WindowsAPI.WS_EX_TRANSPARENT);
             ControlPanel.Visibility = Visibility.Collapsed;
+        }
+
+        private void UpdateRegionButtonsState()
+        {
+            if (SelectRegionButton == null || ClearRegionButton == null)
+                return;
+
+            string region = Translator.Setting?.CaptureRegion ?? "";
+            bool hasRegion = !string.IsNullOrWhiteSpace(region);
+
+            SelectRegionButton.Background = hasRegion
+                ? new SolidColorBrush(Color.FromRgb(0x2E, 0x8A, 0xE6))
+                : new SolidColorBrush(Color.FromRgb(0xAA, 0xAA, 0xAA));
+
+            string selectTip = LocalizationManager.Get("Ovl_SelectRegion", "框选字幕范围");
+            if (hasRegion)
+            {
+                var p = region.Split(',');
+                string sizeStr = p.Length == 4 ? $"{p[2]}×{p[3]}" : region;
+                SelectRegionButton.ToolTip = $"{selectTip} ({sizeStr})";
+            }
+            else
+            {
+                SelectRegionButton.ToolTip = selectTip;
+            }
+
+            ClearRegionButton.IsEnabled = hasRegion;
+            ClearRegionButton.Opacity = hasRegion ? 1.0 : 0.45;
+            ClearRegionButton.ToolTip = LocalizationManager.Get("Ovl_ClearRegion", "取消框选");
+        }
+
+        private void SelectRegionButton_Click(object sender, RoutedEventArgs e)
+        {
+            var mainWin = Application.Current.MainWindow;
+            bool mainWasVisible = mainWin != null && mainWin.IsVisible;
+            if (mainWasVisible)
+                mainWin!.Hide();
+
+            ControlPanel.Visibility = Visibility.Hidden;
+            this.Hide();
+
+            try
+            {
+                var selector = new RegionSelectorWindow();
+                if (selector.ShowDialog() == true && !string.IsNullOrWhiteSpace(selector.SelectedRegion))
+                {
+                    Translator.Setting.CaptureRegion = selector.SelectedRegion;
+                    if (!Translator.Setting.UsesScreenOcr)
+                    {
+                        Translator.Setting.InputSource = "OcrAudioAuto";
+                        Translator.ApplyInputSourceMode();
+                    }
+                    Translator.ScreenOcrPipeline.ClearCache();
+                    RegionSelectorWindow.FlashRegionPreview(selector.SelectedRegion, durationMs: 1400);
+
+                    var p = selector.SelectedRegion.Split(',');
+                    string sizeStr = p.Length == 4 ? $"{p[2]}×{p[3]}" : selector.SelectedRegion;
+                    CornerBadge.SetCurrentValue(TextBlock.TextProperty,
+                        $"{LocalizationManager.Get("Ovl_RegionUpdated", "已框选")} {sizeStr}");
+                }
+            }
+            finally
+            {
+                if (mainWasVisible)
+                    mainWin!.Show();
+                this.Show();
+                UpdateRegionButtonsState();
+            }
+        }
+
+        private void ClearRegionButton_Click(object sender, RoutedEventArgs e)
+        {
+            Translator.Setting.CaptureRegion = "";
+            Translator.ScreenOcrPipeline.ClearCache();
+            UpdateRegionButtonsState();
+            CornerBadge.SetCurrentValue(TextBlock.TextProperty,
+                LocalizationManager.Get("Ovl_RegionCleared", "已取消框选"));
         }
 
         public void ResizeForOnlyMode()

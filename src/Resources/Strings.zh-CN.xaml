@@ -102,6 +102,10 @@
     <sys:String x:Key="Ovl_OnlyMode">切换双语 / 仅译文 / 仅原文</sys:String>
     <sys:String x:Key="Ovl_SwitchMode">切换原文与译文上下顺序</sys:String>
     <sys:String x:Key="Ovl_ClickThrough">开启 / 关闭鼠标穿透</sys:String>
+    <sys:String x:Key="Ovl_SelectRegion">框选字幕范围</sys:String>
+    <sys:String x:Key="Ovl_ClearRegion">取消框选</sys:String>
+    <sys:String x:Key="Ovl_RegionUpdated">已框选</sys:String>
+    <sys:String x:Key="Ovl_RegionCleared">已取消框选</sys:String>
 
     <!-- 屏幕框选 -->
     <sys:String x:Key="Region_Hint">按住鼠标左键框选视频中的日文歌词 / 字幕区域，松手完成（按 ESC 取消）</sys:String>

@@ -111,6 +111,7 @@ namespace LiveCaptionsTranslator.apis
             {
                 activeScreenLines.Clear();
                 recentEmittedLines.Clear();
+                lastOcrTextTimeUtc = DateTime.MinValue;
             }
         }
 
@@ -142,6 +143,7 @@ namespace LiveCaptionsTranslator.apis
         {
             byte[]? lastThumb = null;
             int staticTicks = 0;
+            string? lastRegionStr = null;
 
             while (!token.IsCancellationRequested)
             {
@@ -156,8 +158,16 @@ namespace LiveCaptionsTranslator.apis
                         continue;
 
                     string regionStr = setting.CaptureRegion;
+                    if (!string.Equals(regionStr, lastRegionStr, StringComparison.Ordinal))
+                    {
+                        lastRegionStr = regionStr;
+                        lastThumb = null;
+                        staticTicks = 0;
+                    }
+
                     if (string.IsNullOrWhiteSpace(regionStr))
                     {
+                        lastOcrTextTimeUtc = DateTime.MinValue;
                         if (setting.InputSource == "ScreenOcrOnly")
                             UpdateHint(LocalizationManager.Get("Hint_SelectRegionFirst", "请先在设置页点击「框选歌词区」框住日文歌词区域"));
                         await Task.Delay(350, token);

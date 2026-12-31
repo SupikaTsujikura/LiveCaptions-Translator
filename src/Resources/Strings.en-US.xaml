@@ -102,6 +102,10 @@
     <sys:String x:Key="Ovl_OnlyMode">Show only subtitles or translations</sys:String>
     <sys:String x:Key="Ovl_SwitchMode">Switch subtitle/translation order</sys:String>
     <sys:String x:Key="Ovl_ClickThrough">Click Through</sys:String>
+    <sys:String x:Key="Ovl_SelectRegion">Select Subtitle Region</sys:String>
+    <sys:String x:Key="Ovl_ClearRegion">Clear Selected Region</sys:String>
+    <sys:String x:Key="Ovl_RegionUpdated">Region</sys:String>
+    <sys:String x:Key="Ovl_RegionCleared">Region Cleared</sys:String>
 
     <!-- Region Selector -->
     <sys:String x:Key="Region_Hint">Drag to select the on-screen lyrics / subtitle area. Press ESC to cancel.</sys:String>

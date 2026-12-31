@@ -1,4 +1,5 @@
-﻿using System.Reflection;
+﻿using System.ComponentModel;
+using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -28,6 +29,16 @@ namespace LiveCaptionsTranslator
                 CheckForFirstUse();
                 RefreshRegionStatus();
                 UpdateLiveCaptionsButtonLabel();
+                if (Translator.Setting != null)
+                {
+                    Translator.Setting.PropertyChanged -= OnExternalSettingChanged;
+                    Translator.Setting.PropertyChanged += OnExternalSettingChanged;
+                }
+            };
+            Unloaded += (s, e) =>
+            {
+                if (Translator.Setting != null)
+                    Translator.Setting.PropertyChanged -= OnExternalSettingChanged;
             };
 
             TranslateAPIBox.ItemsSource = Translator.Setting?.Configs.Keys;
@@ -224,9 +235,35 @@ namespace LiveCaptionsTranslator
                 RegionSelectorWindow.FlashRegionPreview(region, durationMs: 2500);
         }
 
+        private void OnExternalSettingChanged(object? sender, PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName == nameof(Setting.CaptureRegion) || e.PropertyName == nameof(Setting.InputSource))
+            {
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    bool prevInit = isInitializing;
+                    isInitializing = true;
+                    try
+                    {
+                        if (e.PropertyName == nameof(Setting.InputSource))
+                        {
+                            SelectComboByTag(InputSourceBox, Translator.Setting?.InputSource ?? "OcrAudioAuto");
+                            UpdateModePanelsVisibility();
+                        }
+                        RefreshRegionStatus();
+                    }
+                    finally
+                    {
+                        isInitializing = prevInit;
+                    }
+                }));
+            }
+        }
+
         private void ClearRegionButton_Click(object sender, RoutedEventArgs e)
         {
             Translator.Setting.CaptureRegion = "";
+            Translator.ScreenOcrPipeline.ClearCache();
             RefreshRegionStatus();
         }
 

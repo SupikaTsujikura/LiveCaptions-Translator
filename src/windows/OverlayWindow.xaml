@@ -9,7 +9,7 @@
     Title="Overlay Window"
     Width="720"
     Height="155"
-    MinWidth="520"
+    MinWidth="590"
     MinHeight="110"
     AllowsTransparency="True"
     Background="Transparent"
@@ -241,6 +241,24 @@
                         Icon="{ui:SymbolIcon lockClosed16,
                                              Filled=False}"
                         ToolTip="{DynamicResource Ovl_ClickThrough}" />
+
+                    <ui:Button
+                        x:Name="SelectRegionButton"
+                        Margin="5,0,0,0"
+                        Background="#FFAAAAAA"
+                        Click="SelectRegionButton_Click"
+                        Cursor="Hand"
+                        Icon="{ui:SymbolIcon Screenshot20,
+                                             Filled=False}"
+                        ToolTip="{DynamicResource Ovl_SelectRegion}" />
+                    <ui:Button
+                        x:Name="ClearRegionButton"
+                        Background="#FFAAAAAA"
+                        Click="ClearRegionButton_Click"
+                        Cursor="Hand"
+                        Icon="{ui:SymbolIcon DismissSquare20,
+                                             Filled=False}"
+                        ToolTip="{DynamicResource Ovl_ClearRegion}" />
                 </StackPanel>
             </Grid>
         </Border>
